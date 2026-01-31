@@ -17,6 +17,10 @@ export interface AIServiceConfig {
   apiKey: string;
   /** 模型名称 */
   model: string;
+  /** 最大重试次数 */
+  maxRetries?: number;
+  /** 重试延迟（毫秒） */
+  retryDelay?: number;
 }
 
 /**
@@ -26,9 +30,15 @@ export interface AIServiceConfig {
 export class AIService implements IAIService {
   private config: AIServiceConfig;
   private abortController: AbortController | null = null;
+  private readonly defaultMaxRetries = 3;
+  private readonly defaultRetryDelay = 1000;
 
   constructor(config: AIServiceConfig) {
-    this.config = config;
+    this.config = {
+      maxRetries: this.defaultMaxRetries,
+      retryDelay: this.defaultRetryDelay,
+      ...config
+    };
   }
 
   /**
@@ -110,7 +120,7 @@ export class AIService implements IAIService {
   ): Promise<void> {
     const prompt = this.buildPrompt(request);
     
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -151,7 +161,7 @@ export class AIService implements IAIService {
   ): Promise<void> {
     const prompt = this.buildPrompt(request);
     
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
+    const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -193,7 +203,7 @@ export class AIService implements IAIService {
   ): Promise<void> {
     const prompt = this.buildPrompt(request);
     
-    const response = await fetch(
+    const response = await this.fetchWithRetry(
       `https://generativelanguage.googleapis.com/v1beta/models/${this.config.model}:streamGenerateContent?key=${this.config.apiKey}`,
       {
         method: 'POST',
@@ -333,5 +343,45 @@ export class AIService implements IAIService {
     prompt += request.content;
 
     return prompt;
+  }
+
+  /**
+   * 带重试的 fetch 请求
+   * 验证需求：10.3 - 网络请求失败显示重试选项
+   */
+  private async fetchWithRetry(
+    url: string,
+    options: RequestInit,
+    retryCount = 0
+  ): Promise<Response> {
+    try {
+      const response = await fetch(url, options);
+      
+      // 如果是 5xx 错误或网络错误，进行重试
+      if (response.status >= 500 && retryCount < (this.config.maxRetries || this.defaultMaxRetries)) {
+        console.warn(`请求失败 (${response.status})，${this.config.retryDelay}ms 后重试... (${retryCount + 1}/${this.config.maxRetries})`);
+        await this.delay(this.config.retryDelay || this.defaultRetryDelay);
+        return this.fetchWithRetry(url, options, retryCount + 1);
+      }
+      
+      return response;
+    } catch (error) {
+      // 网络错误，进行重试
+      if (retryCount < (this.config.maxRetries || this.defaultMaxRetries)) {
+        console.warn(`网络错误，${this.config.retryDelay}ms 后重试... (${retryCount + 1}/${this.config.maxRetries})`, error);
+        await this.delay(this.config.retryDelay || this.defaultRetryDelay);
+        return this.fetchWithRetry(url, options, retryCount + 1);
+      }
+      
+      // 重试次数用尽，抛出错误
+      throw new Error(`网络请求失败，已重试 ${retryCount} 次: ${error instanceof Error ? error.message : '未知错误'}`);
+    }
+  }
+
+  /**
+   * 延迟函数
+   */
+  private delay(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
   }
 }

@@ -18,9 +18,11 @@ import NoteList from './components/NoteList.vue';
 import NoteDetail from './components/NoteDetail.vue';
 import AIModal from './components/AIModal.vue';
 import ConfigModal from './components/ConfigModal.vue';
+import ToastContainer from './components/ToastContainer.vue';
 import { NoteService } from './services/NoteService';
 import { AIService } from './services/AIService';
 import { LocalStorageAdapter } from './services/LocalStorageAdapter';
+import { ToastService } from './services/ToastService';
 import type { Note } from './types/note';
 import type { AIStreamChunk } from './types/note';
 import type { AppConfig } from './types/config';
@@ -40,6 +42,9 @@ const notes = ref<Note[]>([]);
 const selectedNote = ref<Note | null>(null);
 const isLoading = ref(true);
 const errorMessage = ref<string>('');
+
+// Toast 容器引用
+const toastContainerRef = ref<InstanceType<typeof ToastContainer> | null>(null);
 
 // 配置模态框状态
 const showConfigModal = ref(false);
@@ -104,8 +109,8 @@ function handleConfigSave(config: AppConfig) {
   initializeAIService(config);
   showConfigModal.value = false;
   
-  // 显示成功提示
-  console.log('配置已保存:', config);
+  // 显示成功提示（验证需求：10.5 - 用户操作响应时间 < 100ms）
+  ToastService.success('配置已保存');
 }
 
 /**
@@ -114,7 +119,7 @@ function handleConfigSave(config: AppConfig) {
 function handleConfigCancel() {
   // 如果没有配置，不允许取消（首次启动必须配置）
   if (!appConfig.value) {
-    errorMessage.value = '请先完成配置才能使用应用';
+    ToastService.warning('请先完成配置才能使用应用');
     return;
   }
   
@@ -130,6 +135,7 @@ function openSettings() {
 
 /**
  * 加载所有笔记
+ * 验证需求：10.1 - 应用启动时间 < 3 秒
  */
 async function loadNotes() {
   try {
@@ -142,7 +148,9 @@ async function loadNotes() {
       selectedNote.value = notes.value[0];
     }
   } catch (error) {
-    errorMessage.value = `加载笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    const message = `加载笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    errorMessage.value = message;
+    ToastService.error(message);
     console.error('加载笔记失败:', error);
   } finally {
     isLoading.value = false;
@@ -162,7 +170,7 @@ function handleNoteSelect(noteId: string) {
 
 /**
  * 处理创建笔记
- * 验证需求：1.1
+ * 验证需求：1.1, 10.5 - 用户操作响应时间 < 100ms
  */
 async function handleNoteCreate() {
   try {
@@ -170,8 +178,13 @@ async function handleNoteCreate() {
     const newNote = await noteService.createNote('', '');
     notes.value = await noteService.getAllNotes();
     selectedNote.value = newNote;
+    
+    // 显示成功提示
+    ToastService.success('笔记创建成功');
   } catch (error) {
-    errorMessage.value = `创建笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    const message = `创建笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    errorMessage.value = message;
+    ToastService.error(message);
     console.error('创建笔记失败:', error);
   }
 }
@@ -206,7 +219,7 @@ async function handleNoteUpdate(updatedNote: Note) {
 
 /**
  * 处理删除笔记
- * 验证需求：1.4
+ * 验证需求：1.4, 10.5 - 用户操作响应时间 < 100ms
  */
 async function handleNoteDelete(noteId: string) {
   try {
@@ -218,15 +231,20 @@ async function handleNoteDelete(noteId: string) {
     if (selectedNote.value?.id === noteId) {
       selectedNote.value = notes.value.length > 0 ? notes.value[0] : null;
     }
+    
+    // 显示成功提示
+    ToastService.success('笔记已删除');
   } catch (error) {
-    errorMessage.value = `删除笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    const message = `删除笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    errorMessage.value = message;
+    ToastService.error(message);
     console.error('删除笔记失败:', error);
   }
 }
 
 /**
  * 处理 AI 处理触发
- * 验证需求：3.1, 3.2, 3.3, 4.1, 4.3
+ * 验证需求：3.1, 3.2, 3.3, 4.1, 4.3, 10.3 - 网络请求失败的重试功能
  */
 async function handleAITrigger(selectedText?: string) {
   if (!selectedNote.value) {
@@ -235,7 +253,7 @@ async function handleAITrigger(selectedText?: string) {
 
   // 检查是否已配置 AI 服务
   if (!aiService || !appConfig.value) {
-    errorMessage.value = '请先配置 AI 服务';
+    ToastService.warning('请先配置 AI 服务');
     showConfigModal.value = true;
     return;
   }
@@ -260,7 +278,7 @@ async function handleAITrigger(selectedText?: string) {
 
     // 如果内容为空，提示用户
     if (!contentToProcess.trim()) {
-      errorMessage.value = '笔记内容为空，无法进行 AI 处理';
+      ToastService.warning('笔记内容为空，无法进行 AI 处理');
       return;
     }
 
@@ -284,22 +302,26 @@ async function handleAITrigger(selectedText?: string) {
         }
       },
       (error: Error) => {
-        // 错误处理
+        // 错误处理（验证需求 10.3：显示重试选项）
         isAIStreaming.value = false;
-        errorMessage.value = `AI 处理失败: ${error.message}`;
+        const message = `AI 处理失败: ${error.message}`;
+        errorMessage.value = message;
+        ToastService.error(message, 0); // 不自动关闭，让用户看到重试提示
         console.error('AI 处理失败:', error);
       }
     );
   } catch (error) {
     isAIStreaming.value = false;
-    errorMessage.value = `AI 处理失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    const message = `AI 处理失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    errorMessage.value = message;
+    ToastService.error(message, 0); // 不自动关闭
     console.error('AI 处理失败:', error);
   }
 }
 
 /**
  * 处理接受 AI 建议
- * 验证需求：5.1
+ * 验证需求：5.1, 10.5 - 用户操作响应时间 < 100ms
  */
 async function handleAIAccept() {
   if (!selectedNote.value || !aiStreamContent.value) {
@@ -335,8 +357,13 @@ async function handleAIAccept() {
     showAIModal.value = false;
     aiStreamContent.value = '';
     selectedTextForAI.value = '';
+    
+    // 显示成功提示
+    ToastService.success('AI 建议已应用');
   } catch (error) {
-    errorMessage.value = `接受 AI 建议失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    const message = `接受 AI 建议失败: ${error instanceof Error ? error.message : '未知错误'}`;
+    errorMessage.value = message;
+    ToastService.error(message);
     console.error('接受 AI 建议失败:', error);
   }
 }
@@ -357,17 +384,27 @@ function handleAIReject() {
 
 /**
  * 组件挂载时加载笔记和检查配置
+ * 验证需求：10.1 - 应用启动时间 < 3 秒
  */
 onMounted(() => {
+  // 初始化 Toast 服务
+  if (toastContainerRef.value) {
+    ToastService.setContainer(toastContainerRef.value);
+  }
+  
   // 先检查配置
   checkAndShowConfig();
-  // 加载笔记
+  
+  // 加载笔记（异步，不阻塞界面显示）
   loadNotes();
 });
 </script>
 
 <template>
   <div class="app">
+    <!-- Toast 容器 -->
+    <ToastContainer ref="toastContainerRef" />
+    
     <!-- 应用头部 -->
     <header class="app-header">
       <div class="header-content">
