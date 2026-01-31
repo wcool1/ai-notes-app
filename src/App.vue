@@ -17,22 +17,23 @@ import { ref, onMounted } from 'vue';
 import NoteList from './components/NoteList.vue';
 import NoteDetail from './components/NoteDetail.vue';
 import AIModal from './components/AIModal.vue';
+import ConfigModal from './components/ConfigModal.vue';
 import { NoteService } from './services/NoteService';
 import { AIService } from './services/AIService';
 import { LocalStorageAdapter } from './services/LocalStorageAdapter';
 import type { Note } from './types/note';
 import type { AIStreamChunk } from './types/note';
+import type { AppConfig } from './types/config';
+
+// LocalStorage 配置键名
+const CONFIG_STORAGE_KEY = 'ai-notes-app:config';
 
 // 初始化服务
 const storageService = new LocalStorageAdapter();
 const noteService = new NoteService(storageService);
 
-// 从环境变量或默认配置获取 AI 服务配置
-const aiService = new AIService({
-  provider: 'openai',
-  apiKey: import.meta.env.VITE_OPENAI_API_KEY || '',
-  model: 'gpt-3.5-turbo'
-});
+// AI 服务将在配置加载后初始化
+let aiService: AIService;
 
 // 应用状态
 const notes = ref<Note[]>([]);
@@ -40,12 +41,92 @@ const selectedNote = ref<Note | null>(null);
 const isLoading = ref(true);
 const errorMessage = ref<string>('');
 
+// 配置模态框状态
+const showConfigModal = ref(false);
+const appConfig = ref<AppConfig | null>(null);
+
 // AI 模态框状态
 const showAIModal = ref(false);
 const aiStreamContent = ref('');
 const isAIStreaming = ref(false);
 const selectedTextForAI = ref<string>('');
 const originalNoteContent = ref<string>(''); // 保存原始笔记内容，用于验证需求 4.3
+
+/**
+ * 从 LocalStorage 加载配置
+ */
+function loadConfigFromStorage(): AppConfig | null {
+  try {
+    const data = localStorage.getItem(CONFIG_STORAGE_KEY);
+    if (!data) {
+      return null;
+    }
+    return JSON.parse(data);
+  } catch (error) {
+    console.error('加载配置失败:', error);
+    return null;
+  }
+}
+
+/**
+ * 初始化 AI 服务
+ */
+function initializeAIService(config: AppConfig) {
+  aiService = new AIService({
+    provider: config.llmProvider,
+    apiKey: config.llmApiKey,
+    model: config.llmModel
+  });
+}
+
+/**
+ * 检查并显示配置界面
+ * 验证需求：6.2 - 应用首次启动时提供 API Key 配置界面
+ */
+function checkAndShowConfig() {
+  const config = loadConfigFromStorage();
+  
+  if (!config || !config.llmApiKey) {
+    // 首次启动或没有配置，显示配置界面
+    showConfigModal.value = true;
+  } else {
+    // 已有配置，初始化 AI 服务
+    appConfig.value = config;
+    initializeAIService(config);
+  }
+}
+
+/**
+ * 处理配置保存
+ */
+function handleConfigSave(config: AppConfig) {
+  appConfig.value = config;
+  initializeAIService(config);
+  showConfigModal.value = false;
+  
+  // 显示成功提示
+  console.log('配置已保存:', config);
+}
+
+/**
+ * 处理配置取消
+ */
+function handleConfigCancel() {
+  // 如果没有配置，不允许取消（首次启动必须配置）
+  if (!appConfig.value) {
+    errorMessage.value = '请先完成配置才能使用应用';
+    return;
+  }
+  
+  showConfigModal.value = false;
+}
+
+/**
+ * 打开设置界面
+ */
+function openSettings() {
+  showConfigModal.value = true;
+}
 
 /**
  * 加载所有笔记
@@ -108,7 +189,7 @@ async function handleNoteUpdate(updatedNote: Note) {
     });
     
     // 更新本地状态
-    const index = notes.value.findIndex(n => n.id === updatedNote.id);
+    const index = notes.value.findIndex((n: Note) => n.id === updatedNote.id);
     if (index !== -1) {
       notes.value[index] = updatedNote;
     }
@@ -149,6 +230,13 @@ async function handleNoteDelete(noteId: string) {
  */
 async function handleAITrigger(selectedText?: string) {
   if (!selectedNote.value) {
+    return;
+  }
+
+  // 检查是否已配置 AI 服务
+  if (!aiService || !appConfig.value) {
+    errorMessage.value = '请先配置 AI 服务';
+    showConfigModal.value = true;
     return;
   }
 
@@ -268,15 +356,37 @@ function handleAIReject() {
 }
 
 /**
- * 组件挂载时加载笔记
+ * 组件挂载时加载笔记和检查配置
  */
 onMounted(() => {
+  // 先检查配置
+  checkAndShowConfig();
+  // 加载笔记
   loadNotes();
 });
 </script>
 
 <template>
   <div class="app">
+    <!-- 应用头部 -->
+    <header class="app-header">
+      <div class="header-content">
+        <h1 class="app-title">
+          <span class="title-icon">📝</span>
+          AI 笔记应用
+        </h1>
+        <button
+          class="btn-settings"
+          @click="openSettings"
+          aria-label="打开设置"
+          title="设置"
+        >
+          <span class="settings-icon">⚙️</span>
+          <span class="settings-text">设置</span>
+        </button>
+      </div>
+    </header>
+
     <!-- 错误提示 -->
     <div v-if="errorMessage" class="error-banner">
       <span class="error-icon">⚠️</span>
@@ -332,6 +442,14 @@ onMounted(() => {
       @accept="handleAIAccept"
       @reject="handleAIReject"
     />
+
+    <!-- 配置模态框 -->
+    <ConfigModal
+      :visible="showConfigModal"
+      :initial-config="appConfig || undefined"
+      @save="handleConfigSave"
+      @cancel="handleConfigCancel"
+    />
   </div>
 </template>
 
@@ -354,6 +472,72 @@ onMounted(() => {
   flex-direction: column;
   overflow: hidden;
   background-color: #f5f5f5;
+}
+
+/* 应用头部 */
+.app-header {
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  z-index: 10;
+}
+
+.header-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.875rem 1.5rem;
+  max-width: 100%;
+}
+
+.app-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: white;
+}
+
+.title-icon {
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.btn-settings {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  background-color: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  color: white;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+  min-height: 44px;
+}
+
+.btn-settings:hover {
+  background-color: rgba(255, 255, 255, 0.3);
+  border-color: rgba(255, 255, 255, 0.5);
+  transform: translateY(-1px);
+}
+
+.btn-settings:active {
+  transform: translateY(0);
+}
+
+.settings-icon {
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
+.settings-text {
+  line-height: 1;
 }
 
 /* 错误提示横幅 */
@@ -496,6 +680,27 @@ onMounted(() => {
 /* 响应式设计 - 移动端（375px ~ 768px）*/
 /* 验证需求：7.2, 7.3, 7.4 */
 @media (max-width: 768px) {
+  .header-content {
+    padding: 0.75rem 1rem;
+  }
+
+  .app-title {
+    font-size: 1.125rem;
+  }
+
+  .title-icon {
+    font-size: 1.25rem;
+  }
+
+  .btn-settings {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+  }
+
+  .settings-text {
+    display: none; /* 移动端只显示图标 */
+  }
+
   .app-container {
     flex-direction: column;
   }
@@ -539,6 +744,23 @@ onMounted(() => {
 /* 小屏幕移动设备（375px ~ 420px）*/
 /* 验证需求：7.2 */
 @media (max-width: 420px) {
+  .header-content {
+    padding: 0.625rem 0.875rem;
+  }
+
+  .app-title {
+    font-size: 1rem;
+  }
+
+  .title-icon {
+    font-size: 1.125rem;
+  }
+
+  .btn-settings {
+    padding: 0.5rem;
+    min-width: 44px;
+  }
+
   .error-banner {
     padding: 0.625rem 0.875rem;
     font-size: 0.8125rem;
@@ -570,6 +792,10 @@ onMounted(() => {
 /* 平板设备（769px ~ 1024px）*/
 /* 验证需求：7.1, 7.3 */
 @media (min-width: 769px) and (max-width: 1024px) {
+  .header-content {
+    padding: 0.875rem 1.25rem;
+  }
+
   .app-sidebar {
     width: 280px;
   }
@@ -578,6 +804,23 @@ onMounted(() => {
 /* 桌面端（> 1024px）*/
 /* 验证需求：7.1, 7.3 */
 @media (min-width: 1025px) {
+  .header-content {
+    padding: 1rem 1.75rem;
+  }
+
+  .app-title {
+    font-size: 1.375rem;
+  }
+
+  .title-icon {
+    font-size: 1.625rem;
+  }
+
+  .btn-settings {
+    padding: 0.625rem 1.125rem;
+    font-size: 1rem;
+  }
+
   .app-sidebar {
     width: 360px;
   }
@@ -586,6 +829,23 @@ onMounted(() => {
 /* 大屏幕桌面端（> 1440px）*/
 /* 验证需求：7.1 */
 @media (min-width: 1441px) {
+  .header-content {
+    padding: 1.125rem 2rem;
+  }
+
+  .app-title {
+    font-size: 1.5rem;
+  }
+
+  .title-icon {
+    font-size: 1.75rem;
+  }
+
+  .btn-settings {
+    padding: 0.75rem 1.25rem;
+    font-size: 1.0625rem;
+  }
+
   .app-sidebar {
     width: 400px;
   }
