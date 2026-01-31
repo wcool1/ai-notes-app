@@ -52,7 +52,7 @@ const selectedText = ref<string>('');
  * 监听 props.note 的变化，更新本地状态
  * 当切换到不同的笔记时，需要更新编辑器内容
  */
-watch(() => props.note, (newNote) => {
+watch(() => props.note, (newNote: Note) => {
   localTitle.value = newNote.title;
   localContent.value = newNote.content;
   selectedText.value = '';
