@@ -1,0 +1,403 @@
+<script setup lang="ts">
+/**
+ * NoteList 组件
+ * 显示笔记列表，支持创建、选择和删除笔记
+ * 
+ * 功能：
+ * - 显示所有笔记的列表
+ * - 创建新笔记按钮
+ * - 选择笔记（高亮显示当前选中的笔记）
+ * - 删除笔记按钮
+ * 
+ * 验证需求：1.1, 1.2, 1.4, 1.5, 9.1, 9.2, 15.2, 15.6
+ */
+
+import type { Note } from '../types/note';
+
+/**
+ * Props 接口
+ */
+interface Props {
+  /** 笔记列表 */
+  notes: Note[];
+  /** 当前选中的笔记 ID（可选） */
+  selectedNoteId?: string;
+}
+
+/**
+ * Emits 接口
+ */
+interface Emits {
+  /** 选择笔记事件 */
+  (e: 'note-select', noteId: string): void;
+  /** 创建笔记事件 */
+  (e: 'note-create'): void;
+  /** 删除笔记事件 */
+  (e: 'note-delete', noteId: string): void;
+}
+
+// 定义 props 和 emits
+const props = defineProps<Props>();
+const emit = defineEmits<Emits>();
+
+/**
+ * 处理笔记选择
+ * @param noteId 笔记 ID
+ */
+const handleNoteSelect = (noteId: string) => {
+  emit('note-select', noteId);
+};
+
+/**
+ * 处理创建笔记
+ */
+const handleNoteCreate = () => {
+  emit('note-create');
+};
+
+/**
+ * 处理删除笔记
+ * @param noteId 笔记 ID
+ * @param event 鼠标事件（用于阻止事件冒泡）
+ */
+const handleNoteDelete = (noteId: string, event: Event) => {
+  // 阻止事件冒泡，避免触发笔记选择
+  event.stopPropagation();
+  
+  // 确认删除
+  if (confirm('确定要删除这条笔记吗？')) {
+    emit('note-delete', noteId);
+  }
+};
+
+/**
+ * 格式化日期
+ * @param timestamp 时间戳
+ * @returns 格式化的日期字符串
+ */
+const formatDate = (timestamp: number): string => {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const diff = now.getTime() - date.getTime();
+  
+  // 小于 1 分钟
+  if (diff < 60 * 1000) {
+    return '刚刚';
+  }
+  
+  // 小于 1 小时
+  if (diff < 60 * 60 * 1000) {
+    const minutes = Math.floor(diff / (60 * 1000));
+    return `${minutes} 分钟前`;
+  }
+  
+  // 小于 24 小时
+  if (diff < 24 * 60 * 60 * 1000) {
+    const hours = Math.floor(diff / (60 * 60 * 1000));
+    return `${hours} 小时前`;
+  }
+  
+  // 小于 7 天
+  if (diff < 7 * 24 * 60 * 60 * 1000) {
+    const days = Math.floor(diff / (24 * 60 * 60 * 1000));
+    return `${days} 天前`;
+  }
+  
+  // 显示完整日期
+  return date.toLocaleDateString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  });
+};
+
+/**
+ * 获取笔记预览文本
+ * @param note 笔记对象
+ * @returns 预览文本
+ */
+const getNotePreview = (note: Note): string => {
+  // 如果有标题，显示标题
+  if (note.title.trim()) {
+    return note.title;
+  }
+  
+  // 如果没有标题但有内容，显示内容的前 50 个字符
+  if (note.content.trim()) {
+    const preview = note.content.trim().substring(0, 50);
+    return preview + (note.content.length > 50 ? '...' : '');
+  }
+  
+  // 如果标题和内容都为空，显示默认文本
+  return '空白笔记';
+};
+</script>
+
+<template>
+  <div class="note-list">
+    <!-- 头部：标题和创建按钮 -->
+    <div class="note-list-header">
+      <h2 class="note-list-title">我的笔记</h2>
+      <button 
+        class="btn-create" 
+        @click="handleNoteCreate"
+        aria-label="创建新笔记"
+      >
+        <span class="btn-icon">+</span>
+        <span class="btn-text">新建笔记</span>
+      </button>
+    </div>
+
+    <!-- 笔记列表 -->
+    <div class="note-list-content">
+      <!-- 空状态 -->
+      <div v-if="notes.length === 0" class="empty-state">
+        <p class="empty-text">还没有笔记</p>
+        <p class="empty-hint">点击"新建笔记"开始创建</p>
+      </div>
+
+      <!-- 笔记项列表 -->
+      <div 
+        v-for="note in notes" 
+        :key="note.id"
+        class="note-item"
+        :class="{ 'note-item-selected': note.id === selectedNoteId }"
+        @click="handleNoteSelect(note.id)"
+        role="button"
+        tabindex="0"
+        :aria-label="`选择笔记: ${getNotePreview(note)}`"
+      >
+        <!-- 笔记内容 -->
+        <div class="note-item-content">
+          <h3 class="note-item-title">{{ getNotePreview(note) }}</h3>
+          <p class="note-item-date">{{ formatDate(note.updatedAt) }}</p>
+        </div>
+
+        <!-- 删除按钮 -->
+        <button 
+          class="btn-delete"
+          @click="handleNoteDelete(note.id, $event)"
+          aria-label="删除笔记"
+        >
+          <span class="delete-icon">×</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/**
+ * NoteList 组件样式
+ * 使用 Scoped CSS 确保样式隔离
+ */
+
+.note-list {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: #f5f5f5;
+  border-right: 1px solid #e0e0e0;
+}
+
+/* 头部样式 */
+.note-list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 1.25rem;
+  background-color: #ffffff;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.note-list-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #333333;
+}
+
+/* 创建按钮样式 */
+.btn-create {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
+  background-color: #4CAF50;
+  color: white;
+  border: none;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.2s, transform 0.1s;
+}
+
+.btn-create:hover {
+  background-color: #45a049;
+}
+
+.btn-create:active {
+  transform: scale(0.98);
+}
+
+.btn-icon {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+/* 笔记列表内容区域 */
+.note-list-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+
+/* 空状态样式 */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 2rem;
+  text-align: center;
+}
+
+.empty-text {
+  margin: 0 0 0.5rem 0;
+  font-size: 1.125rem;
+  font-weight: 500;
+  color: #666666;
+}
+
+.empty-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #999999;
+}
+
+/* 笔记项样式 */
+.note-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.875rem 1rem;
+  margin-bottom: 0.5rem;
+  background-color: #ffffff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.note-item:hover {
+  border-color: #4CAF50;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.note-item-selected {
+  background-color: #e8f5e9;
+  border-color: #4CAF50;
+}
+
+.note-item-content {
+  flex: 1;
+  min-width: 0; /* 允许文本截断 */
+}
+
+.note-item-title {
+  margin: 0 0 0.25rem 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: #333333;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-item-date {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #999999;
+}
+
+/* 删除按钮样式 */
+.btn-delete {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  margin-left: 0.5rem;
+  background-color: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-delete:hover {
+  background-color: #ffebee;
+}
+
+.delete-icon {
+  font-size: 1.5rem;
+  line-height: 1;
+  color: #f44336;
+}
+
+/* 响应式设计 - 移动端 */
+@media (max-width: 768px) {
+  .note-list-header {
+    padding: 0.875rem 1rem;
+  }
+
+  .note-list-title {
+    font-size: 1.125rem;
+  }
+
+  .btn-create {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .btn-text {
+    display: none; /* 在小屏幕上隐藏文字，只显示图标 */
+  }
+
+  .note-item {
+    padding: 0.75rem 0.875rem;
+  }
+
+  .note-item-title {
+    font-size: 0.875rem;
+  }
+
+  /* 确保移动端点击区域足够大（最小 44x44px） */
+  .btn-create,
+  .btn-delete {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* 滚动条样式（可选） */
+.note-list-content::-webkit-scrollbar {
+  width: 8px;
+}
+
+.note-list-content::-webkit-scrollbar-track {
+  background: #f5f5f5;
+}
+
+.note-list-content::-webkit-scrollbar-thumb {
+  background: #cccccc;
+  border-radius: 4px;
+}
+
+.note-list-content::-webkit-scrollbar-thumb:hover {
+  background: #999999;
+}
+</style>
