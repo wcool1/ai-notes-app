@@ -319,7 +319,8 @@ const formatDateTime = (timestamp: number): string => {
   text-align: center;
 }
 
-/* 响应式设计 - 移动端 */
+/* 响应式设计 - 移动端（375px ~ 768px）*/
+/* 验证需求：7.2, 7.3, 7.4 */
 @media (max-width: 768px) {
   .note-detail-header {
     padding: 0.875rem 1rem;
@@ -332,11 +333,16 @@ const formatDateTime = (timestamp: number): string => {
     width: 100%;
   }
 
+  .note-time {
+    font-size: 0.75rem;
+  }
+
   .btn-ai-trigger {
     width: 100%;
     justify-content: center;
     padding: 0.75rem 1rem;
-    /* 确保移动端点击区域足够大（最小 44x44px） */
+    font-size: 0.875rem;
+    /* 确保移动端点击区域足够大（需求 7.4：最小 44x44px） */
     min-height: 44px;
   }
 
@@ -356,10 +362,56 @@ const formatDateTime = (timestamp: number): string => {
 
   .selection-hint {
     padding: 0.5rem 1rem;
+    font-size: 0.75rem;
   }
 }
 
-/* 平板设备 */
+/* 小屏幕移动设备（375px ~ 420px）*/
+/* 验证需求：7.2 */
+@media (max-width: 420px) {
+  .note-detail-header {
+    padding: 0.75rem 0.875rem;
+    gap: 0.625rem;
+  }
+
+  .note-time {
+    font-size: 0.6875rem;
+  }
+
+  .btn-ai-trigger {
+    padding: 0.625rem 0.875rem;
+    font-size: 0.8125rem;
+    min-height: 44px;
+  }
+
+  .ai-icon {
+    font-size: 1rem;
+  }
+
+  .note-detail-content {
+    padding: 0.875rem;
+  }
+
+  .note-title-input {
+    font-size: 1.125rem;
+    padding: 0.5rem 0;
+    margin-bottom: 0.75rem;
+  }
+
+  .note-content-textarea {
+    font-size: 0.875rem;
+    padding: 0.5rem 0;
+    line-height: 1.5;
+  }
+
+  .selection-hint {
+    padding: 0.5rem 0.875rem;
+    font-size: 0.6875rem;
+  }
+}
+
+/* 平板设备（769px ~ 1024px）*/
+/* 验证需求：7.1, 7.3 */
 @media (min-width: 769px) and (max-width: 1024px) {
   .note-detail-header {
     padding: 1rem 1.25rem;
@@ -367,6 +419,72 @@ const formatDateTime = (timestamp: number): string => {
 
   .note-detail-content {
     padding: 1.25rem;
+  }
+
+  .btn-ai-trigger {
+    padding: 0.625rem 1.125rem;
+  }
+}
+
+/* 桌面端（> 1024px）*/
+/* 验证需求：7.1, 7.3 */
+@media (min-width: 1025px) {
+  .note-detail-header {
+    padding: 1.125rem 1.625rem;
+  }
+
+  .note-detail-content {
+    padding: 1.625rem;
+  }
+
+  .note-title-input {
+    font-size: 1.625rem;
+    padding: 0.875rem 0;
+    margin-bottom: 1.25rem;
+  }
+
+  .note-content-textarea {
+    font-size: 1.0625rem;
+    padding: 0.875rem 0;
+    line-height: 1.7;
+  }
+
+  .btn-ai-trigger {
+    padding: 0.75rem 1.375rem;
+    font-size: 1rem;
+  }
+}
+
+/* 大屏幕桌面端（> 1440px）*/
+/* 验证需求：7.1 */
+@media (min-width: 1441px) {
+  .note-detail-header {
+    padding: 1.25rem 2rem;
+  }
+
+  .note-detail-content {
+    padding: 2rem;
+  }
+
+  .note-title-input {
+    font-size: 1.75rem;
+    padding: 1rem 0;
+    margin-bottom: 1.5rem;
+  }
+
+  .note-content-textarea {
+    font-size: 1.125rem;
+    padding: 1rem 0;
+    line-height: 1.8;
+  }
+
+  .btn-ai-trigger {
+    padding: 0.875rem 1.5rem;
+    font-size: 1.0625rem;
+  }
+
+  .ai-icon {
+    font-size: 1.25rem;
   }
 }
 

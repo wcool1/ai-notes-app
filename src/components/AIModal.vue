@@ -506,7 +506,8 @@ watch(() => props.visible, (visible) => {
   background: #999999;
 }
 
-/* 响应式设计 - 移动端 */
+/* 响应式设计 - 移动端（375px ~ 768px）*/
+/* 验证需求：7.2, 7.3, 7.4 */
 @media (max-width: 768px) {
   .modal-backdrop {
     padding: 0.5rem;
@@ -524,6 +525,17 @@ watch(() => props.visible, (visible) => {
 
   .modal-title {
     font-size: 1.125rem;
+  }
+
+  .ai-icon {
+    font-size: 1.25rem;
+  }
+
+  /* 确保关闭按钮在移动端有足够的点击区域（需求 7.4） */
+  .btn-close {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0.5rem;
   }
 
   .modal-content {
@@ -550,16 +562,91 @@ watch(() => props.visible, (visible) => {
   .btn {
     flex: 1;
     padding: 0.75rem 1rem;
-    /* 确保移动端点击区域足够大（最小 44x44px） */
+    /* 确保移动端点击区域足够大（需求 7.4：最小 44x44px） */
     min-height: 44px;
   }
 
   .stream-content {
     font-size: 0.9375rem;
   }
+
+  .loading-text {
+    font-size: 0.875rem;
+  }
 }
 
-/* 平板设备 */
+/* 小屏幕移动设备（375px ~ 420px）*/
+/* 验证需求：7.2 */
+@media (max-width: 420px) {
+  .modal-backdrop {
+    padding: 0.25rem;
+  }
+
+  .modal-container {
+    max-height: 95vh;
+    border-radius: 6px;
+  }
+
+  .modal-header {
+    padding: 0.875rem 1rem;
+  }
+
+  .modal-title {
+    font-size: 1rem;
+  }
+
+  .ai-icon {
+    font-size: 1.125rem;
+  }
+
+  .btn-close {
+    font-size: 1.25rem;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .modal-content {
+    padding: 1rem;
+    max-height: 55vh;
+    min-height: 150px;
+  }
+
+  .stream-content {
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  .loading-spinner {
+    width: 36px;
+    height: 36px;
+  }
+
+  .loading-text {
+    font-size: 0.8125rem;
+  }
+
+  .modal-footer {
+    padding: 0.75rem 1rem;
+    gap: 0.625rem;
+  }
+
+  .btn {
+    padding: 0.625rem 0.875rem;
+    font-size: 0.875rem;
+    min-height: 44px;
+  }
+
+  .btn-icon {
+    font-size: 1rem;
+  }
+
+  .streaming-hint {
+    font-size: 0.875rem;
+  }
+}
+
+/* 平板设备（769px ~ 1024px）*/
+/* 验证需求：7.1, 7.3 */
 @media (min-width: 769px) and (max-width: 1024px) {
   .modal-container {
     max-width: 600px;
@@ -578,10 +665,88 @@ watch(() => props.visible, (visible) => {
   }
 }
 
-/* 桌面端大屏幕 */
+/* 桌面端（> 1024px）*/
+/* 验证需求：7.1, 7.3 */
 @media (min-width: 1025px) {
   .modal-container {
     max-width: 800px;
+  }
+
+  .modal-header {
+    padding: 1.375rem 1.625rem;
+  }
+
+  .modal-title {
+    font-size: 1.375rem;
+  }
+
+  .ai-icon {
+    font-size: 1.625rem;
+  }
+
+  .modal-content {
+    padding: 1.625rem;
+    max-height: 55vh;
+  }
+
+  .stream-content {
+    font-size: 1.0625rem;
+    line-height: 1.7;
+  }
+
+  .modal-footer {
+    padding: 1rem 1.625rem;
+  }
+
+  .btn {
+    padding: 0.75rem 1.375rem;
+    font-size: 1rem;
+    min-width: 110px;
+  }
+}
+
+/* 大屏幕桌面端（> 1440px）*/
+/* 验证需求：7.1 */
+@media (min-width: 1441px) {
+  .modal-container {
+    max-width: 900px;
+  }
+
+  .modal-header {
+    padding: 1.5rem 2rem;
+  }
+
+  .modal-title {
+    font-size: 1.5rem;
+  }
+
+  .ai-icon {
+    font-size: 1.75rem;
+  }
+
+  .modal-content {
+    padding: 2rem;
+    max-height: 60vh;
+  }
+
+  .stream-content {
+    font-size: 1.125rem;
+    line-height: 1.8;
+  }
+
+  .modal-footer {
+    padding: 1.25rem 2rem;
+    min-height: 80px;
+  }
+
+  .btn {
+    padding: 0.875rem 1.5rem;
+    font-size: 1.0625rem;
+    min-width: 120px;
+  }
+
+  .btn-icon {
+    font-size: 1.25rem;
   }
 }
 

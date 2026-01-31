@@ -348,7 +348,8 @@ const getNotePreview = (note: Note): string => {
   color: #f44336;
 }
 
-/* 响应式设计 - 移动端 */
+/* 响应式设计 - 移动端（375px ~ 768px）*/
+/* 验证需求：7.2, 7.3, 7.4 */
 @media (max-width: 768px) {
   .note-list-header {
     padding: 0.875rem 1rem;
@@ -361,10 +362,17 @@ const getNotePreview = (note: Note): string => {
   .btn-create {
     padding: 0.5rem 0.75rem;
     font-size: 0.8125rem;
+    /* 确保移动端点击区域足够大（需求 7.4：最小 44x44px） */
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .btn-text {
     display: none; /* 在小屏幕上隐藏文字，只显示图标 */
+  }
+
+  .btn-icon {
+    font-size: 1.5rem;
   }
 
   .note-item {
@@ -375,11 +383,119 @@ const getNotePreview = (note: Note): string => {
     font-size: 0.875rem;
   }
 
-  /* 确保移动端点击区域足够大（最小 44x44px） */
-  .btn-create,
+  /* 确保移动端删除按钮点击区域足够大（需求 7.4） */
   .btn-delete {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* 小屏幕移动设备（375px ~ 420px）*/
+/* 验证需求：7.2 */
+@media (max-width: 420px) {
+  .note-list-header {
+    padding: 0.75rem 0.875rem;
+  }
+
+  .note-list-title {
+    font-size: 1rem;
+  }
+
+  .btn-create {
+    padding: 0.5rem;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .note-list-content {
+    padding: 0.375rem;
+  }
+
+  .note-item {
+    padding: 0.625rem 0.75rem;
+    margin-bottom: 0.375rem;
+  }
+
+  .note-item-title {
+    font-size: 0.8125rem;
+  }
+
+  .note-item-date {
+    font-size: 0.6875rem;
+  }
+
+  .empty-text {
+    font-size: 1rem;
+  }
+
+  .empty-hint {
+    font-size: 0.8125rem;
+  }
+}
+
+/* 平板设备（769px ~ 1024px）*/
+/* 验证需求：7.1, 7.3 */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .note-list-header {
+    padding: 1rem 1.125rem;
+  }
+
+  .btn-create {
+    padding: 0.5rem 0.875rem;
+  }
+}
+
+/* 桌面端（> 1024px）*/
+/* 验证需求：7.1, 7.3 */
+@media (min-width: 1025px) {
+  .note-list-header {
+    padding: 1.125rem 1.375rem;
+  }
+
+  .note-list-title {
+    font-size: 1.375rem;
+  }
+
+  .btn-create {
+    padding: 0.625rem 1.125rem;
+    font-size: 0.9375rem;
+  }
+
+  .note-item {
+    padding: 1rem 1.125rem;
+  }
+
+  .note-item-title {
+    font-size: 1rem;
+  }
+}
+
+/* 大屏幕桌面端（> 1440px）*/
+/* 验证需求：7.1 */
+@media (min-width: 1441px) {
+  .note-list-header {
+    padding: 1.25rem 1.5rem;
+  }
+
+  .note-list-title {
+    font-size: 1.5rem;
+  }
+
+  .btn-create {
+    padding: 0.75rem 1.25rem;
+    font-size: 1rem;
+  }
+
+  .note-item {
+    padding: 1.125rem 1.25rem;
+  }
+
+  .note-item-title {
+    font-size: 1.0625rem;
+  }
+
+  .note-item-date {
+    font-size: 0.8125rem;
   }
 }
 

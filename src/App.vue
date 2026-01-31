@@ -493,7 +493,8 @@ onMounted(() => {
   }
 }
 
-/* 响应式设计 - 移动端 */
+/* 响应式设计 - 移动端（375px ~ 768px）*/
+/* 验证需求：7.2, 7.3, 7.4 */
 @media (max-width: 768px) {
   .app-container {
     flex-direction: column;
@@ -515,6 +516,13 @@ onMounted(() => {
     font-size: 0.875rem;
   }
 
+  /* 确保错误关闭按钮在移动端有足够的点击区域（需求 7.4） */
+  .error-close {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0.5rem;
+  }
+
   .empty-icon {
     font-size: 3rem;
   }
@@ -528,17 +536,70 @@ onMounted(() => {
   }
 }
 
-/* 平板设备 */
+/* 小屏幕移动设备（375px ~ 420px）*/
+/* 验证需求：7.2 */
+@media (max-width: 420px) {
+  .error-banner {
+    padding: 0.625rem 0.875rem;
+    font-size: 0.8125rem;
+  }
+
+  .empty-icon {
+    font-size: 2.5rem;
+  }
+
+  .empty-title {
+    font-size: 1.125rem;
+  }
+
+  .empty-description {
+    font-size: 0.875rem;
+    padding: 0 1rem;
+  }
+
+  .loading-spinner {
+    width: 40px;
+    height: 40px;
+  }
+
+  .loading-text {
+    font-size: 0.9375rem;
+  }
+}
+
+/* 平板设备（769px ~ 1024px）*/
+/* 验证需求：7.1, 7.3 */
 @media (min-width: 769px) and (max-width: 1024px) {
   .app-sidebar {
     width: 280px;
   }
 }
 
-/* 桌面端大屏幕 */
+/* 桌面端（> 1024px）*/
+/* 验证需求：7.1, 7.3 */
 @media (min-width: 1025px) {
   .app-sidebar {
     width: 360px;
+  }
+}
+
+/* 大屏幕桌面端（> 1440px）*/
+/* 验证需求：7.1 */
+@media (min-width: 1441px) {
+  .app-sidebar {
+    width: 400px;
+  }
+
+  .empty-icon {
+    font-size: 5rem;
+  }
+
+  .empty-title {
+    font-size: 1.75rem;
+  }
+
+  .empty-description {
+    font-size: 1.125rem;
   }
 }
 

@@ -40,6 +40,42 @@ body {
   overflow: hidden;
 }
 
+/* 响应式字体大小 - 验证需求：7.1, 7.2, 7.3 */
+/* 移动端基础字体 */
+@media (max-width: 768px) {
+  :root {
+    font-size: 14px;
+  }
+}
+
+/* 小屏幕移动设备 */
+@media (max-width: 420px) {
+  :root {
+    font-size: 13px;
+  }
+}
+
+/* 平板设备 */
+@media (min-width: 769px) and (max-width: 1024px) {
+  :root {
+    font-size: 15px;
+  }
+}
+
+/* 桌面端 */
+@media (min-width: 1025px) {
+  :root {
+    font-size: 16px;
+  }
+}
+
+/* 大屏幕桌面端 */
+@media (min-width: 1441px) {
+  :root {
+    font-size: 17px;
+  }
+}
+
 /* App 容器 */
 #app {
   width: 100%;
@@ -129,6 +165,71 @@ img {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border-width: 0;
+}
+
+/* 响应式工具类 - 验证需求：7.1, 7.2, 7.3 */
+
+/* 仅在移动端显示 */
+.mobile-only {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-only {
+    display: block;
+  }
+  .desktop-only {
+    display: none;
+  }
+}
+
+/* 仅在桌面端显示 */
+.desktop-only {
+  display: block;
+}
+
+@media (max-width: 768px) {
+  .desktop-only {
+    display: none;
+  }
+}
+
+/* 触摸设备优化 - 验证需求：7.4 */
+@media (hover: none) and (pointer: coarse) {
+  /* 确保所有可点击元素有足够的点击区域 */
+  button,
+  a,
+  [role="button"],
+  [tabindex="0"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  
+  /* 增加触摸目标之间的间距 */
+  button + button,
+  a + a {
+    margin-left: 0.5rem;
+  }
+}
+
+/* 横屏模式优化 - 移动端 */
+@media (max-width: 768px) and (orientation: landscape) {
+  body {
+    font-size: 0.875rem;
+  }
+  
+  /* 减少垂直方向的内边距 */
+  .modal-container {
+    max-height: 95vh;
+  }
+}
+
+/* 高分辨率屏幕优化 */
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 192dpi) {
+  body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 }
 
 /* 减少动画（用户偏好设置） */
