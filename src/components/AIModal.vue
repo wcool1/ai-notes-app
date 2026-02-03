@@ -6,13 +6,15 @@
  * 功能：
  * - 显示/隐藏模态框
  * - 流式渲染 AI 响应内容（逐字显示）
+ * - Markdown 渲染支持
  * - 显示加载状态指示器
  * - 提供"接受"和"丢弃"按钮
  * 
  * 验证需求：4.1, 4.2, 4.4, 9.1, 9.2, 10.4, 15.2, 15.6
  */
 
-import { ref, watch, nextTick } from 'vue';
+import { ref, watch, nextTick, computed } from 'vue';
+import { marked } from 'marked';
 
 /**
  * Props 接口
@@ -44,6 +46,27 @@ const emit = defineEmits<Emits>();
 const contentContainer = ref<HTMLDivElement | null>(null);
 
 /**
+ * 配置 marked 选项
+ */
+marked.setOptions({
+  breaks: true, // 支持 GFM 换行
+  gfm: true, // 启用 GitHub Flavored Markdown
+});
+
+/**
+ * 计算属性：将 markdown 内容渲染为 HTML
+ */
+const renderedContent = computed(() => {
+  if (!props.streamContent) return '';
+  try {
+    return marked.parse(props.streamContent) as string;
+  } catch (error) {
+    console.error('Markdown 渲染错误:', error);
+    return props.streamContent; // 渲染失败时返回原始文本
+  }
+});
+
+/**
  * 监听流式内容变化，自动滚动到底部
  * 确保用户始终能看到最新的内容
  */
@@ -69,6 +92,24 @@ const handleAccept = () => {
  */
 const handleReject = () => {
   emit('reject');
+};
+
+/**
+ * 处理复制按钮点击
+ */
+const handleCopy = async () => {
+  if (!props.streamContent) return;
+  
+  try {
+    await navigator.clipboard.writeText(props.streamContent);
+    // 动态导入 ToastService
+    const { ToastService } = await import('../services/ToastService');
+    ToastService.success('内容已复制到剪贴板');
+  } catch (error) {
+    console.error('复制失败:', error);
+    const { ToastService } = await import('../services/ToastService');
+    ToastService.error('复制失败，请重试');
+  }
 };
 
 /**
@@ -144,11 +185,11 @@ watch(() => props.visible, (visible) => {
           </div>
 
           <!-- 流式内容显示 -->
-          <div v-if="streamContent" class="stream-content">
-            {{ streamContent }}
-            <!-- 流式传输时显示光标动画 -->
-            <span v-if="isStreaming" class="typing-cursor">|</span>
-          </div>
+          <div 
+            v-if="streamContent" 
+            class="stream-content markdown-body"
+            v-html="renderedContent"
+          ></div>
 
           <!-- 空状态提示 -->
           <div v-if="!isStreaming && !streamContent" class="empty-state">
@@ -173,6 +214,15 @@ watch(() => props.visible, (visible) => {
             >
               <span class="btn-icon">✕</span>
               <span class="btn-text">丢弃</span>
+            </button>
+            <button
+              class="btn btn-copy"
+              @click="handleCopy"
+              :disabled="!streamContent"
+              aria-label="复制内容"
+            >
+              <span class="btn-icon">📋</span>
+              <span class="btn-text">复制</span>
             </button>
             <button
               class="btn btn-accept"
@@ -314,19 +364,10 @@ watch(() => props.visible, (visible) => {
   font-size: 1rem;
   line-height: 1.6;
   color: #333333;
-  white-space: pre-wrap;
   word-wrap: break-word;
   font-family: inherit;
 }
 
-/* 打字光标动画 */
-.typing-cursor {
-  display: inline-block;
-  margin-left: 2px;
-  color: #667eea;
-  font-weight: bold;
-  animation: blink 1s step-end infinite;
-}
 
 /* 空状态 */
 .empty-state {
@@ -409,6 +450,29 @@ watch(() => props.visible, (visible) => {
   background-color: #e0e0e0;
 }
 
+/* 复制按钮 */
+.btn-copy {
+  background-color: #ffffff;
+  color: #667eea;
+  border: 1px solid #667eea;
+}
+
+.btn-copy:hover:not(:disabled) {
+  background-color: #f0f2ff;
+  border-color: #5568d3;
+}
+
+.btn-copy:active:not(:disabled) {
+  background-color: #e6e9ff;
+}
+
+.btn-copy:disabled {
+  background-color: #f5f5f5;
+  color: #cccccc;
+  border-color: #e0e0e0;
+  cursor: not-allowed;
+}
+
 /* 接受按钮 */
 .btn-accept {
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -462,16 +526,6 @@ watch(() => props.visible, (visible) => {
 @keyframes spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-/* 光标闪烁动画 */
-@keyframes blink {
-  0%, 50% {
-    opacity: 1;
-  }
-  51%, 100% {
-    opacity: 0;
   }
 }
 
@@ -758,11 +812,6 @@ watch(() => props.visible, (visible) => {
   .btn {
     animation: none;
     transition: none;
-  }
-
-  .typing-cursor {
-    animation: none;
-    opacity: 1;
   }
 }
 </style>

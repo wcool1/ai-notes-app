@@ -14,6 +14,7 @@
 
 import { ref, watch, computed } from 'vue';
 import type { LLMProvider, AppConfig } from '../types/config';
+import { LLM_PROVIDERS, getLLMProviderInfo } from '../types/config';
 
 /**
  * Props 接口
@@ -42,35 +43,11 @@ const emit = defineEmits<Emits>();
 // LocalStorage 配置键名
 const CONFIG_STORAGE_KEY = 'ai-notes-app:config';
 
-// LLM 提供商选项
-const LLM_PROVIDERS = [
-  {
-    value: 'openai' as LLMProvider,
-    label: 'OpenAI',
-    description: 'GPT-3.5 / GPT-4',
-    defaultModel: 'gpt-3.5-turbo',
-    placeholder: 'sk-...'
-  },
-  {
-    value: 'anthropic' as LLMProvider,
-    label: 'Anthropic',
-    description: 'Claude 3',
-    defaultModel: 'claude-3-sonnet-20240229',
-    placeholder: 'sk-ant-...'
-  },
-  {
-    value: 'gemini' as LLMProvider,
-    label: 'Google Gemini',
-    description: 'Gemini Pro',
-    defaultModel: 'gemini-pro',
-    placeholder: 'AI...'
-  }
-];
-
 // 表单状态
 const selectedProvider = ref<LLMProvider>('openai');
 const apiKey = ref('');
 const modelName = ref('gpt-3.5-turbo');
+const customApiUrl = ref('');
 const showApiKey = ref(false);
 const validationError = ref('');
 const isSaving = ref(false);
@@ -79,13 +56,47 @@ const isSaving = ref(false);
  * 获取当前选中提供商的信息
  */
 const currentProvider = computed(() => {
-  return LLM_PROVIDERS.find(p => p.value === selectedProvider.value) || LLM_PROVIDERS[0];
+  return getLLMProviderInfo(selectedProvider.value);
+});
+
+/**
+ * 获取可用模型列表
+ */
+const availableModels = computed(() => {
+  return currentProvider.value?.models || [];
+});
+
+/**
+ * 按地区分组的提供商
+ */
+const internationalProviders = computed(() => {
+  return LLM_PROVIDERS.filter(p => 
+    ['openai', 'anthropic', 'gemini'].includes(p.id)
+  );
+});
+
+const domesticProviders = computed(() => {
+  return LLM_PROVIDERS.filter(p => 
+    ['deepseek', 'kimi', 'qwen', 'ernie', 'spark', 'chatglm', 'baichuan', 'minimax'].includes(p.id)
+  );
+});
+
+const otherProviders = computed(() => {
+  return LLM_PROVIDERS.filter(p => p.id === 'custom');
 });
 
 /**
  * 验证 API Key 格式
  */
 function validateApiKey(provider: LLMProvider, key: string): boolean {
+  const providerInfo = getLLMProviderInfo(provider);
+  
+  // 自定义 API 可以不需要 API Key
+  if (provider === 'custom' && !providerInfo?.requiresApiKey) {
+    validationError.value = '';
+    return true;
+  }
+  
   if (!key || key.trim() === '') {
     validationError.value = 'API Key 不能为空';
     return false;
@@ -116,8 +127,16 @@ function validateApiKey(provider: LLMProvider, key: string): boolean {
       break;
     
     case 'gemini':
+    case 'deepseek':
+    case 'kimi':
+    case 'qwen':
+    case 'ernie':
+    case 'spark':
+    case 'chatglm':
+    case 'baichuan':
+    case 'minimax':
       if (key.length < 10) {
-        validationError.value = 'Google Gemini API Key 长度不正确';
+        validationError.value = `${providerInfo?.name || '该提供商'} API Key 长度不正确`;
         return false;
       }
       break;
@@ -173,7 +192,8 @@ function initializeForm() {
   // 设置表单值
   selectedProvider.value = config.llmProvider || 'openai';
   apiKey.value = config.llmApiKey || '';
-  modelName.value = config.llmModel || currentProvider.value.defaultModel;
+  modelName.value = config.llmModel || (currentProvider.value?.defaultModel || 'gpt-3.5-turbo');
+  customApiUrl.value = config.customApiUrl || '';
   
   // 重置验证错误
   validationError.value = '';
@@ -183,7 +203,7 @@ function initializeForm() {
  * 监听提供商变化，自动更新默认模型
  */
 watch(selectedProvider, (newProvider) => {
-  const provider = LLM_PROVIDERS.find(p => p.value === newProvider);
+  const provider = getLLMProviderInfo(newProvider);
   if (provider) {
     modelName.value = provider.defaultModel;
   }
@@ -204,6 +224,20 @@ watch(() => props.visible, (visible) => {
  * 处理保存按钮点击
  */
 async function handleSave() {
+  // 验证自定义 API URL
+  if (selectedProvider.value === 'custom') {
+    if (!customApiUrl.value || customApiUrl.value.trim() === '') {
+      validationError.value = '自定义 API URL 不能为空';
+      return;
+    }
+    try {
+      new URL(customApiUrl.value);
+    } catch {
+      validationError.value = '自定义 API URL 格式不正确';
+      return;
+    }
+  }
+  
   // 验证 API Key
   if (!validateApiKey(selectedProvider.value, apiKey.value)) {
     return;
@@ -224,6 +258,7 @@ async function handleSave() {
       llmProvider: selectedProvider.value,
       llmApiKey: apiKey.value.trim(),
       llmModel: modelName.value.trim(),
+      customApiUrl: selectedProvider.value === 'custom' ? customApiUrl.value.trim() : undefined,
       storageConfig: {
         type: 'localStorage'
       }
@@ -326,34 +361,117 @@ watch(() => props.visible, (visible) => {
                 LLM 提供商
                 <span class="required">*</span>
               </label>
-              <div class="provider-options">
-                <label
-                  v-for="provider in LLM_PROVIDERS"
-                  :key="provider.value"
-                  class="provider-option"
-                  :class="{ 'is-selected': selectedProvider === provider.value }"
-                >
-                  <input
-                    type="radio"
-                    name="llm-provider"
-                    :value="provider.value"
-                    v-model="selectedProvider"
-                    class="provider-radio"
-                  />
-                  <div class="provider-content">
-                    <div class="provider-name">{{ provider.label }}</div>
-                    <div class="provider-description">{{ provider.description }}</div>
-                  </div>
-                  <div class="provider-check">✓</div>
-                </label>
+              
+              <!-- 国内提供商 -->
+              <div class="provider-section">
+                <div class="provider-section-title">国内提供商</div>
+                <div class="provider-options">
+                  <label
+                    v-for="provider in domesticProviders"
+                    :key="provider.id"
+                    class="provider-option"
+                    :class="{ 'is-selected': selectedProvider === provider.id }"
+                  >
+                    <input
+                      type="radio"
+                      name="llm-provider"
+                      :value="provider.id"
+                      v-model="selectedProvider"
+                      class="provider-radio"
+                    />
+                    <div class="provider-content">
+                      <div class="provider-name">{{ provider.name }}</div>
+                      <div class="provider-description">{{ provider.description }}</div>
+                    </div>
+                    <div class="provider-check">✓</div>
+                  </label>
+                </div>
               </div>
+
+              <!-- 国际提供商 -->
+              <div class="provider-section">
+                <div class="provider-section-title">国际提供商</div>
+                <div class="provider-options">
+                  <label
+                    v-for="provider in internationalProviders"
+                    :key="provider.id"
+                    class="provider-option"
+                    :class="{ 'is-selected': selectedProvider === provider.id }"
+                  >
+                    <input
+                      type="radio"
+                      name="llm-provider"
+                      :value="provider.id"
+                      v-model="selectedProvider"
+                      class="provider-radio"
+                    />
+                    <div class="provider-content">
+                      <div class="provider-name">{{ provider.name }}</div>
+                      <div class="provider-description">{{ provider.description }}</div>
+                    </div>
+                    <div class="provider-check">✓</div>
+                  </label>
+                </div>
+              </div>
+
+              <!-- 其他提供商 -->
+              <div class="provider-section">
+                <div class="provider-section-title">其他</div>
+                <div class="provider-options">
+                  <label
+                    v-for="provider in otherProviders"
+                    :key="provider.id"
+                    class="provider-option"
+                    :class="{ 'is-selected': selectedProvider === provider.id }"
+                  >
+                    <input
+                      type="radio"
+                      name="llm-provider"
+                      :value="provider.id"
+                      v-model="selectedProvider"
+                      class="provider-radio"
+                    />
+                    <div class="provider-content">
+                      <div class="provider-name">{{ provider.name }}</div>
+                      <div class="provider-description">{{ provider.description }}</div>
+                    </div>
+                    <div class="provider-check">✓</div>
+                  </label>
+                </div>
+              </div>
+
+              <!-- 提供商信息 -->
+              <div v-if="currentProvider && currentProvider.documentationUrl" class="provider-info">
+                <a :href="currentProvider.documentationUrl" target="_blank" rel="noopener noreferrer" class="provider-doc-link">
+                  📖 查看 {{ currentProvider.name }} API 文档
+                </a>
+              </div>
+            </div>
+
+            <!-- 自定义 API URL（仅当选择 custom 时显示） -->
+            <div v-if="selectedProvider === 'custom'" class="form-group">
+              <label class="form-label" for="custom-api-url">
+                自定义 API URL
+                <span class="required">*</span>
+              </label>
+              <input
+                id="custom-api-url"
+                type="url"
+                v-model="customApiUrl"
+                class="form-input"
+                placeholder="https://your-api.com/v1/chat/completions"
+                required
+              />
+              <p class="form-hint">
+                请输入兼容 OpenAI 格式的 API 端点地址
+              </p>
             </div>
 
             <!-- API Key 输入 -->
             <div class="form-group">
               <label class="form-label" for="api-key">
                 API Key
-                <span class="required">*</span>
+                <span v-if="currentProvider?.requiresApiKey" class="required">*</span>
               </label>
               <div class="input-with-button">
                 <input
@@ -361,9 +479,9 @@ watch(() => props.visible, (visible) => {
                   :type="showApiKey ? 'text' : 'password'"
                   v-model="apiKey"
                   class="form-input"
-                  :placeholder="currentProvider.placeholder"
+                  placeholder="输入您的 API Key"
                   autocomplete="off"
-                  required
+                  :required="currentProvider?.requiresApiKey"
                 />
                 <button
                   type="button"
@@ -380,22 +498,34 @@ watch(() => props.visible, (visible) => {
               </p>
             </div>
 
-            <!-- 模型名称输入 -->
+            <!-- 模型名称选择 -->
             <div class="form-group">
               <label class="form-label" for="model-name">
                 模型名称
                 <span class="required">*</span>
               </label>
+              <select
+                v-if="availableModels.length > 0"
+                id="model-name"
+                v-model="modelName"
+                class="form-input form-select"
+                required
+              >
+                <option v-for="model in availableModels" :key="model" :value="model">
+                  {{ model }}
+                </option>
+              </select>
               <input
+                v-else
                 id="model-name"
                 type="text"
                 v-model="modelName"
                 class="form-input"
-                :placeholder="currentProvider.defaultModel"
+                placeholder="输入模型名称"
                 required
               />
               <p class="form-hint">
-                默认模型：{{ currentProvider.defaultModel }}
+                默认模型：{{ currentProvider?.defaultModel || 'N/A' }}
               </p>
             </div>
 
@@ -532,6 +662,48 @@ watch(() => props.visible, (visible) => {
   gap: 0.5rem;
 }
 
+/* 提供商分组 */
+.provider-section {
+  margin-bottom: 1rem;
+}
+
+.provider-section:last-of-type {
+  margin-bottom: 0;
+}
+
+.provider-section-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #666666;
+  margin-bottom: 0.5rem;
+  padding-left: 0.25rem;
+}
+
+/* 提供商信息 */
+.provider-info {
+  margin-top: 0.5rem;
+  padding: 0.75rem 1rem;
+  background-color: #f0f2ff;
+  border-radius: 8px;
+  border: 1px solid #d0d5ff;
+}
+
+.provider-doc-link {
+  color: #667eea;
+  text-decoration: none;
+  font-size: 0.875rem;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  transition: color 0.2s;
+}
+
+.provider-doc-link:hover {
+  color: #764ba2;
+  text-decoration: underline;
+}
+
 /* 表单标签 */
 .form-label {
   font-size: 0.9375rem;
@@ -632,6 +804,20 @@ watch(() => props.visible, (visible) => {
 
 .form-input::placeholder {
   color: #999999;
+}
+
+/* 下拉选择框 */
+.form-select {
+  cursor: pointer;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23333' d='M6 9L1 4h10z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  padding-right: 2.5rem;
+}
+
+.form-select::-ms-expand {
+  display: none;
 }
 
 /* 带按钮的输入框 */

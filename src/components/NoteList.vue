@@ -179,7 +179,9 @@ const getNotePreview = (note: Note): string => {
           @click="handleNoteDelete(note.id, $event)"
           aria-label="删除笔记"
         >
-          <span class="delete-icon">×</span>
+          <svg class="delete-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M19 7L18.1327 19.1425C18.0579 20.1891 17.187 21 16.1378 21H7.86224C6.81296 21 5.94208 20.1891 5.86732 19.1425L5 7M10 11V17M14 11V17M15 7V4C15 3.44772 14.5523 3 14 3H10C9.44772 3 9 3.44772 9 4V7M4 7H20" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
         </button>
       </div>
     </div>
@@ -242,8 +244,14 @@ const getNotePreview = (note: Note): string => {
 }
 
 .btn-icon {
-  font-size: 1.25rem;
+  font-size: 1.5rem;
   line-height: 1;
+  font-weight: 300;
+  transform: translateY(-1px);
+}
+
+.btn-text {
+  line-height: 1.5;
 }
 
 /* 笔记列表内容区域 */
@@ -343,8 +351,8 @@ const getNotePreview = (note: Note): string => {
 }
 
 .delete-icon {
-  font-size: 1.5rem;
-  line-height: 1;
+  width: 18px;
+  height: 18px;
   color: #f44336;
 }
 
@@ -360,11 +368,12 @@ const getNotePreview = (note: Note): string => {
   }
 
   .btn-create {
-    padding: 0.5rem 0.75rem;
+    padding: 0.5rem;
     font-size: 0.8125rem;
     /* 确保移动端点击区域足够大（需求 7.4：最小 44x44px） */
     min-width: 44px;
     min-height: 44px;
+    justify-content: center;
   }
 
   .btn-text {

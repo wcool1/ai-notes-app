@@ -41,7 +41,6 @@ let aiService: AIService;
 const notes = ref<Note[]>([]);
 const selectedNote = ref<Note | null>(null);
 const isLoading = ref(true);
-const errorMessage = ref<string>('');
 
 // Toast 容器引用
 const toastContainerRef = ref<InstanceType<typeof ToastContainer> | null>(null);
@@ -80,7 +79,8 @@ function initializeAIService(config: AppConfig) {
   aiService = new AIService({
     provider: config.llmProvider,
     apiKey: config.llmApiKey,
-    model: config.llmModel
+    model: config.llmModel,
+    customApiUrl: config.customApiUrl
   });
 }
 
@@ -140,7 +140,6 @@ function openSettings() {
 async function loadNotes() {
   try {
     isLoading.value = true;
-    errorMessage.value = '';
     notes.value = await noteService.getAllNotes();
     
     // 如果有笔记且没有选中的笔记，自动选中第一个
@@ -149,7 +148,6 @@ async function loadNotes() {
     }
   } catch (error) {
     const message = `加载笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
-    errorMessage.value = message;
     ToastService.error(message);
     console.error('加载笔记失败:', error);
   } finally {
@@ -174,7 +172,6 @@ function handleNoteSelect(noteId: string) {
  */
 async function handleNoteCreate() {
   try {
-    errorMessage.value = '';
     const newNote = await noteService.createNote('', '');
     notes.value = await noteService.getAllNotes();
     selectedNote.value = newNote;
@@ -183,7 +180,6 @@ async function handleNoteCreate() {
     ToastService.success('笔记创建成功');
   } catch (error) {
     const message = `创建笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
-    errorMessage.value = message;
     ToastService.error(message);
     console.error('创建笔记失败:', error);
   }
@@ -195,7 +191,6 @@ async function handleNoteCreate() {
  */
 async function handleNoteUpdate(updatedNote: Note) {
   try {
-    errorMessage.value = '';
     await noteService.updateNote(updatedNote.id, {
       title: updatedNote.title,
       content: updatedNote.content
@@ -212,7 +207,6 @@ async function handleNoteUpdate(updatedNote: Note) {
       selectedNote.value = updatedNote;
     }
   } catch (error) {
-    errorMessage.value = `更新笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
     console.error('更新笔记失败:', error);
   }
 }
@@ -223,7 +217,6 @@ async function handleNoteUpdate(updatedNote: Note) {
  */
 async function handleNoteDelete(noteId: string) {
   try {
-    errorMessage.value = '';
     await noteService.deleteNote(noteId);
     notes.value = await noteService.getAllNotes();
     
@@ -236,7 +229,6 @@ async function handleNoteDelete(noteId: string) {
     ToastService.success('笔记已删除');
   } catch (error) {
     const message = `删除笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
-    errorMessage.value = message;
     ToastService.error(message);
     console.error('删除笔记失败:', error);
   }
@@ -259,21 +251,50 @@ async function handleAITrigger(selectedText?: string) {
   }
 
   try {
-    errorMessage.value = '';
     
     // 保存原始笔记内容（验证需求 4.3：AI 响应期间原笔记不变）
     originalNoteContent.value = selectedNote.value.content;
     
     // 确定要处理的内容
     let contentToProcess: string;
+    let operationType: 'polish' | 'expand' | 'summarize' | 'custom' = 'polish';
+    
     if (selectedText && selectedText.trim()) {
-      // 验证需求 3.2：AI 仅处理选中文本
-      contentToProcess = selectedText;
-      selectedTextForAI.value = selectedText;
+      // 如果传入的文本包含提示词（扩展、润色、总结），使用 custom 操作类型
+      // 检查是否是完整的提示词（包含"请扩展"、"请润色"、"请总结"等关键词）
+      if (selectedText.includes('请扩展') || selectedText.includes('请润色') || selectedText.includes('请总结')) {
+        contentToProcess = selectedText;
+        operationType = 'custom';
+        
+        // 从提示词中提取原始文本用于替换
+        // 提示词格式：请XXX以下内容...\n\n原始文本
+        const parts = selectedText.split('\n\n');
+        if (parts.length > 1) {
+          // 提取原始文本（去掉提示词部分）
+          selectedTextForAI.value = parts.slice(1).join('\n\n');
+        } else {
+          selectedTextForAI.value = selectedText;
+        }
+      } else {
+        // 否则作为选中文本处理（验证需求 3.2：AI 仅处理选中文本）
+        contentToProcess = selectedText;
+        operationType = 'polish';
+        selectedTextForAI.value = selectedText;
+      }
     } else {
       // 验证需求 3.3：未选中文本时处理整篇笔记
-      contentToProcess = selectedNote.value.content;
+      // 将标题和内容一起发送
+      const title = selectedNote.value.title.trim();
+      const content = selectedNote.value.content.trim();
+      
+      if (title) {
+        contentToProcess = `# ${title}\n\n${content}`;
+      } else {
+        contentToProcess = content;
+      }
+      
       selectedTextForAI.value = '';
+      operationType = 'polish';
     }
 
     // 如果内容为空，提示用户
@@ -291,7 +312,7 @@ async function handleAITrigger(selectedText?: string) {
     await aiService.processTextStream(
       {
         content: contentToProcess,
-        operation: 'polish' // 默认使用润色操作
+        operation: operationType
       },
       (chunk: AIStreamChunk) => {
         // 流式显示内容
@@ -305,7 +326,6 @@ async function handleAITrigger(selectedText?: string) {
         // 错误处理（验证需求 10.3：显示重试选项）
         isAIStreaming.value = false;
         const message = `AI 处理失败: ${error.message}`;
-        errorMessage.value = message;
         ToastService.error(message, 0); // 不自动关闭，让用户看到重试提示
         console.error('AI 处理失败:', error);
       }
@@ -313,7 +333,6 @@ async function handleAITrigger(selectedText?: string) {
   } catch (error) {
     isAIStreaming.value = false;
     const message = `AI 处理失败: ${error instanceof Error ? error.message : '未知错误'}`;
-    errorMessage.value = message;
     ToastService.error(message, 0); // 不自动关闭
     console.error('AI 处理失败:', error);
   }
@@ -329,7 +348,6 @@ async function handleAIAccept() {
   }
 
   try {
-    errorMessage.value = '';
     
     let newContent: string;
     
@@ -362,7 +380,6 @@ async function handleAIAccept() {
     ToastService.success('AI 建议已应用');
   } catch (error) {
     const message = `接受 AI 建议失败: ${error instanceof Error ? error.message : '未知错误'}`;
-    errorMessage.value = message;
     ToastService.error(message);
     console.error('接受 AI 建议失败:', error);
   }
@@ -423,15 +440,6 @@ onMounted(() => {
         </button>
       </div>
     </header>
-
-    <!-- 错误提示 -->
-    <div v-if="errorMessage" class="error-banner">
-      <span class="error-icon">⚠️</span>
-      <span class="error-text">{{ errorMessage }}</span>
-      <button class="error-close" @click="errorMessage = ''" aria-label="关闭错误提示">
-        ✕
-      </button>
-    </div>
 
     <!-- 主内容区域 -->
     <div class="app-container">
@@ -577,43 +585,6 @@ onMounted(() => {
   line-height: 1;
 }
 
-/* 错误提示横幅 */
-.error-banner {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.875rem 1.25rem;
-  background-color: #ffebee;
-  border-bottom: 2px solid #f44336;
-  color: #c62828;
-  font-size: 0.9375rem;
-  animation: slide-down 0.3s ease-out;
-}
-
-.error-icon {
-  font-size: 1.25rem;
-  line-height: 1;
-}
-
-.error-text {
-  flex: 1;
-}
-
-.error-close {
-  background: transparent;
-  border: none;
-  color: #c62828;
-  font-size: 1.25rem;
-  cursor: pointer;
-  padding: 0.25rem 0.5rem;
-  border-radius: 4px;
-  transition: background-color 0.2s;
-}
-
-.error-close:hover {
-  background-color: rgba(198, 40, 40, 0.1);
-}
-
 /* 主内容容器 */
 .app-container {
   flex: 1;
@@ -753,18 +724,6 @@ onMounted(() => {
     height: 60%;
   }
 
-  .error-banner {
-    padding: 0.75rem 1rem;
-    font-size: 0.875rem;
-  }
-
-  /* 确保错误关闭按钮在移动端有足够的点击区域（需求 7.4） */
-  .error-close {
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0.5rem;
-  }
-
   .empty-icon {
     font-size: 3rem;
   }
@@ -796,11 +755,6 @@ onMounted(() => {
   .btn-settings {
     padding: 0.5rem;
     min-width: 44px;
-  }
-
-  .error-banner {
-    padding: 0.625rem 0.875rem;
-    font-size: 0.8125rem;
   }
 
   .empty-icon {
@@ -902,7 +856,6 @@ onMounted(() => {
 
 /* 减少动画（用户偏好设置） */
 @media (prefers-reduced-motion: reduce) {
-  .error-banner,
   .loading-spinner {
     animation: none;
   }
