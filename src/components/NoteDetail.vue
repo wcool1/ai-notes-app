@@ -617,6 +617,10 @@ const formatDateTime = (timestamp: number): string => {
   font-size: 1rem;
   line-height: 1.6;
   color: #333333;
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
 }
 
 /* Markdown 内容样式 */
