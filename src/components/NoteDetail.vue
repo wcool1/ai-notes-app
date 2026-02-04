@@ -54,8 +54,12 @@ const contentTextarea = ref<HTMLTextAreaElement | null>(null);
 // 当前选中的文本
 const selectedText = ref<string>('');
 
-// 浮动工具栏的显示状态
-const showFloatingToolbar = ref(false);
+// 保存选区位置
+const selectionStart = ref<number>(0);
+const selectionEnd = ref<number>(0);
+
+// AI 工具栏展开状态
+const isAIToolbarExpanded = ref(false);
 
 // 配置 marked 选项
 marked.setOptions({
@@ -83,7 +87,6 @@ watch(() => props.note, (newNote: Note) => {
   localTitle.value = newNote.title;
   localContent.value = newNote.content;
   selectedText.value = '';
-  showFloatingToolbar.value = false;
 }, { immediate: true });
 
 /**
@@ -92,7 +95,6 @@ watch(() => props.note, (newNote: Note) => {
 const toggleMode = () => {
   isEditMode.value = !isEditMode.value;
   selectedText.value = ''; // 切换模式时清除选中文本
-  showFloatingToolbar.value = false;
 };
 
 /**
@@ -123,12 +125,13 @@ const handleContentChange = () => {
 
 /**
  * 处理文本选择
- * 检测用户在内容编辑器中选中的文本，并显示浮动工具栏
+ * 检测用户在内容编辑器中选中的文本，并保存选区位置
  */
 const handleTextSelection = () => {
   if (!contentTextarea.value) {
     selectedText.value = '';
-    showFloatingToolbar.value = false;
+    selectionStart.value = 0;
+    selectionEnd.value = 0;
     return;
   }
 
@@ -136,13 +139,15 @@ const handleTextSelection = () => {
   const start = textarea.selectionStart;
   const end = textarea.selectionEnd;
 
+  // 保存选区位置
+  selectionStart.value = start;
+  selectionEnd.value = end;
+
   // 如果有选中文本(起始位置不等于结束位置)
   if (start !== end) {
     selectedText.value = localContent.value.substring(start, end);
-    showFloatingToolbar.value = true;
   } else {
     selectedText.value = '';
-    showFloatingToolbar.value = false;
   }
 };
 
@@ -151,50 +156,56 @@ const handleTextSelection = () => {
  * @param action 操作类型：'expand'(扩展)、'polish'(润色)、'summarize'(总结)
  */
 const handleQuickAction = (action: 'expand' | 'polish' | 'summarize') => {
-  if (!selectedText.value.trim()) return;
+  // 使用保存的选中文本，如果没有则使用整篇内容
+  const textToProcess = selectedText.value.trim() || localContent.value;
   
-  // 保存原始选中文本
-  const originalText = selectedText.value;
+  if (!textToProcess) return;
   
   // 根据操作类型构建提示词
-  // 注意：这里直接传递完整的提示词给 AI 服务
   let prompt = '';
   switch (action) {
     case 'expand':
-      prompt = `请扩展以下内容，添加更多细节、例子和解释，使内容更加丰富：\n\n${originalText}`;
+      prompt = `请扩展以下内容，添加更多细节、例子和解释，使内容更加丰富：\n\n${textToProcess}`;
       break;
     case 'polish':
-      prompt = `请润色以下内容，使其更加流畅、专业和易读，保持原意不变：\n\n${originalText}`;
+      prompt = `请润色以下内容，使其更加流畅、专业和易读，保持原意不变：\n\n${textToProcess}`;
       break;
     case 'summarize':
-      prompt = `请总结以下内容，提取核心要点，使其简洁明了：\n\n${originalText}`;
+      prompt = `请总结以下内容，提取核心要点，使其简洁明了：\n\n${textToProcess}`;
       break;
   }
   
   // 触发 AI 处理，传递构建好的提示词
-  // 注意：这里传递的是完整提示词，但 App.vue 需要知道原始选中文本用于替换
   emit('ai-trigger', prompt);
   
-  // 隐藏工具栏
-  showFloatingToolbar.value = false;
-  // 不要立即清空 selectedText，让 App.vue 能够获取到它进行替换
-  // selectedText.value = '';
+  // 收起工具栏
+  isAIToolbarExpanded.value = false;
+  
+  // 恢复 textarea 的焦点和选区
+  restoreSelection();
+};
+
+/**
+ * 恢复 textarea 的选区
+ */
+const restoreSelection = () => {
+  if (!contentTextarea.value) return;
+  
+  // 恢复焦点
+  contentTextarea.value.focus();
+  
+  // 恢复选区
+  if (selectionStart.value !== selectionEnd.value) {
+    contentTextarea.value.setSelectionRange(selectionStart.value, selectionEnd.value);
+  }
 };
 
 /**
  * 处理 AI 处理按钮点击
- * 根据是否有选中文本,触发不同的 AI 处理逻辑
+ * 切换工具栏展开/收起状态
  */
 const handleAITrigger = () => {
-  // 先更新选中文本状态
-  handleTextSelection();
-
-  // 如果有选中文本,传递选中的文本;否则不传参数(处理整篇笔记)
-  if (selectedText.value.trim()) {
-    emit('ai-trigger', selectedText.value);
-  } else {
-    emit('ai-trigger');
-  }
+  isAIToolbarExpanded.value = !isAIToolbarExpanded.value;
 };
 
 /**
@@ -239,15 +250,58 @@ const formatDateTime = (timestamp: number): string => {
           </svg>
           <span class="btn-text">{{ isEditMode ? '预览' : '编辑' }}</span>
         </button>
-        <button 
-          class="btn-ai-trigger"
-          @click="handleAITrigger"
-          :title="selectedText ? '处理选中文本' : '处理整篇笔记'"
-          aria-label="AI 处理"
-        >
-          <span class="ai-icon">✨</span>
-          <span class="btn-text">AI 处理</span>
-        </button>
+        
+        <!-- AI 工具栏容器 -->
+        <div class="ai-toolbar-container">
+          <button 
+            class="btn-ai-trigger"
+            @click="handleAITrigger"
+            @mousedown.prevent
+            :class="{ 'expanded': isAIToolbarExpanded }"
+            title="针对整篇文章/选中文本"
+            aria-label="AI 工具"
+          >
+            <span class="ai-icon">✨</span>
+            <span class="btn-text">AI 工具</span>
+            <span class="expand-icon" :class="{ 'rotated': isAIToolbarExpanded }">▼</span>
+          </button>
+          
+          <!-- 展开的快捷操作按钮组 -->
+          <Transition name="toolbar-expand">
+            <div v-if="isAIToolbarExpanded" class="ai-actions-group">
+              <button
+                class="btn-quick-action"
+                @click="handleQuickAction('expand')"
+                @mousedown.prevent
+                title="扩展内容"
+                aria-label="扩展"
+              >
+                <span class="action-icon">📝</span>
+                <span class="btn-text">扩展</span>
+              </button>
+              <button
+                class="btn-quick-action"
+                @click="handleQuickAction('polish')"
+                @mousedown.prevent
+                title="润色内容"
+                aria-label="润色"
+              >
+                <span class="action-icon">✨</span>
+                <span class="btn-text">润色</span>
+              </button>
+              <button
+                class="btn-quick-action"
+                @click="handleQuickAction('summarize')"
+                @mousedown.prevent
+                title="总结内容"
+                aria-label="总结"
+              >
+                <span class="action-icon">📋</span>
+                <span class="btn-text">总结</span>
+              </button>
+            </div>
+          </Transition>
+        </div>
       </div>
     </div>
 
@@ -282,39 +336,6 @@ const formatDateTime = (timestamp: number): string => {
         class="note-content-preview markdown-body"
         v-html="renderedMarkdown"
       ></div>
-
-      <!-- 浮动工具栏 - 固定在编辑区域底部中央 -->
-      <Transition name="toolbar-slide">
-        <div
-          v-if="showFloatingToolbar && isEditMode && selectedText"
-          class="floating-toolbar"
-        >
-          <button
-            class="toolbar-btn"
-            @click="handleQuickAction('expand')"
-            title="扩展选中内容"
-          >
-            <span class="toolbar-icon">📝</span>
-            <span class="toolbar-text">扩展</span>
-          </button>
-          <button
-            class="toolbar-btn"
-            @click="handleQuickAction('polish')"
-            title="润色选中内容"
-          >
-            <span class="toolbar-icon">✨</span>
-            <span class="toolbar-text">润色</span>
-          </button>
-          <button
-            class="toolbar-btn"
-            @click="handleQuickAction('summarize')"
-            title="总结选中内容"
-          >
-            <span class="toolbar-icon">📋</span>
-            <span class="toolbar-text">总结</span>
-          </button>
-        </div>
-      </Transition>
     </div>
   </div>
 </template>
@@ -356,7 +377,107 @@ const formatDateTime = (timestamp: number): string => {
 .header-actions {
   display: flex;
   gap: 0.75rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+/* AI 工具栏容器 */
+.ai-toolbar-container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+/* AI 快捷操作按钮组 - 使用绝对定位，不影响布局 */
+.ai-actions-group {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  background: linear-gradient(135deg, rgba(102, 126, 234, 0.95) 0%, rgba(118, 75, 162, 0.95) 100%);
+  backdrop-filter: blur(10px);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+  z-index: 100;
+  min-width: 140px;
   align-items: center;
+}
+
+/* 工具栏展开/收起动画 */
+.toolbar-expand-enter-active,
+.toolbar-expand-leave-active {
+  transition: all 0.3s ease;
+  transform-origin: top right;
+}
+
+.toolbar-expand-enter-from {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.9);
+}
+
+.toolbar-expand-leave-to {
+  opacity: 0;
+  transform: translateY(-10px) scale(0.9);
+}
+
+/* 快捷操作按钮样式 */
+.btn-quick-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0.625rem 0;
+  background: rgba(255, 255, 255, 0.95);
+  color: #667eea;
+  border: none;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  width: 140px !important;
+  min-width: 140px !important;
+  max-width: 140px !important;
+  text-align: center;
+}
+
+.btn-quick-action:hover {
+  background: #ffffff;
+  color: #5568d3;
+  transform: scale(1.02);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.15);
+}
+
+.btn-quick-action:active {
+  transform: scale(1);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+.action-icon {
+  font-size: 1rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  min-width: 1.25rem;
+  max-width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  overflow: hidden;
+  margin-right: 0.5rem;
+}
+
+.btn-quick-action .btn-text {
+  flex: 0 0 auto;
 }
 
 /* 模式切换按钮样式 */
@@ -416,9 +537,24 @@ const formatDateTime = (timestamp: number): string => {
   box-shadow: 0 2px 4px rgba(102, 126, 234, 0.3);
 }
 
+.btn-ai-trigger.expanded {
+  box-shadow: 0 4px 8px rgba(102, 126, 234, 0.4);
+}
+
 .ai-icon {
   font-size: 1.125rem;
   line-height: 1;
+}
+
+/* 展开图标 */
+.expand-icon {
+  font-size: 0.75rem;
+  transition: transform 0.3s ease;
+  margin-left: 0.25rem;
+}
+
+.expand-icon.rotated {
+  transform: rotate(180deg);
 }
 
 /* 编辑区域样式 */
@@ -599,97 +735,7 @@ const formatDateTime = (timestamp: number): string => {
   font-style: italic;
 }
 
-/* 选中文本提示 */
-.selection-hint {
-  padding: 0.5rem 1.5rem;
-  background-color: #e8f5e9;
-  border-top: 1px solid #c8e6c9;
-  font-size: 0.8125rem;
-  color: #4CAF50;
-  text-align: center;
-}
 
-/* 浮动工具栏样式 - 固定在编辑区域底部中央 */
-.floating-toolbar {
-  position: absolute;
-  bottom: 1rem;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 0.5rem;
-  padding: 0.5rem;
-  background: #ffffff;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  z-index: 100;
-  pointer-events: auto;
-}
-
-/* 工具栏滑入滑出动画 */
-.toolbar-slide-enter-active,
-.toolbar-slide-leave-active {
-  transition: all 0.3s ease;
-}
-
-.toolbar-slide-enter-from {
-  opacity: 0;
-  transform: translateX(-50%) translateY(20px);
-}
-
-.toolbar-slide-leave-to {
-  opacity: 0;
-  transform: translateX(-50%) translateY(20px);
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 0) translateY(5px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0) translateY(0);
-  }
-}
-
-.toolbar-btn {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 0.875rem;
-  background-color: #f5f5f5;
-  color: #333333;
-  border: 1px solid #e0e0e0;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  white-space: nowrap;
-}
-
-.toolbar-btn:hover {
-  background-color: #667eea;
-  color: #ffffff;
-  border-color: #667eea;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 6px rgba(102, 126, 234, 0.3);
-}
-
-.toolbar-btn:active {
-  transform: translateY(0);
-  box-shadow: 0 1px 3px rgba(102, 126, 234, 0.3);
-}
-
-.toolbar-icon {
-  font-size: 1rem;
-  line-height: 1;
-}
-
-.toolbar-text {
-  font-size: 0.875rem;
-}
 
 /* 响应式设计 - 移动端(375px ~ 768px)*/
 /* 验证需求:7.2, 7.3, 7.4 */
@@ -714,14 +760,56 @@ const formatDateTime = (timestamp: number): string => {
     gap: 0.5rem;
   }
 
-  .btn-mode-toggle,
-  .btn-ai-trigger {
+  .btn-mode-toggle {
     flex: 1;
     justify-content: center;
     padding: 0.75rem 1rem;
     font-size: 0.875rem;
-    /* 确保移动端点击区域足够大(需求 7.4:最小 44x44px) */
     min-height: 44px;
+  }
+
+  /* 移动端：AI 工具栏容器 */
+  .ai-toolbar-container {
+    width: 100%;
+    align-items: center;
+  }
+
+  .btn-ai-trigger {
+    width: 100%;
+    justify-content: center;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    min-height: 44px;
+  }
+
+  /* 移动端：AI 快捷操作按钮组 - 横向排列 */
+  .ai-actions-group {
+    position: absolute;
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    flex-direction: row;
+    width: auto;
+    margin: 0.5rem 0 0 0;
+    min-width: auto;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem;
+  }
+
+  .btn-quick-action {
+    width: auto !important;
+    min-width: auto !important;
+    max-width: none !important;
+    justify-content: center;
+    padding: 0.625rem 0.75rem;
+    font-size: 0.8125rem;
+    min-height: 44px;
+    flex: 0 0 auto;
+  }
+  
+  .action-icon {
+    margin-right: 0.375rem;
   }
 
   .note-detail-content {
@@ -737,31 +825,6 @@ const formatDateTime = (timestamp: number): string => {
   .note-content-preview {
     font-size: 0.9375rem;
     padding: 0.625rem 0;
-  }
-
-  .selection-hint {
-    padding: 0.5rem 1rem;
-    font-size: 0.75rem;
-  }
-
-  /* 移动端浮动工具栏样式 */
-  .floating-toolbar {
-    padding: 0.375rem;
-    gap: 0.375rem;
-  }
-
-  .toolbar-btn {
-    padding: 0.5rem 0.75rem;
-    font-size: 0.8125rem;
-    min-height: 44px;
-  }
-
-  .toolbar-icon {
-    font-size: 0.9375rem;
-  }
-
-  .toolbar-text {
-    font-size: 0.8125rem;
   }
 
   /* Markdown 预览移动端样式 */
@@ -820,11 +883,6 @@ const formatDateTime = (timestamp: number): string => {
     font-size: 0.875rem;
     padding: 0.5rem 0;
     line-height: 1.5;
-  }
-
-  .selection-hint {
-    padding: 0.5rem 0.875rem;
-    font-size: 0.6875rem;
   }
 }
 
