@@ -6,6 +6,7 @@
 import type { IAIService } from './interfaces';
 import type { AIRequest, AIStreamChunk } from '../types/note';
 import type { LLMProvider } from '../types/config';
+import { getLLMProviderInfo } from '../types/config';
 
 /**
  * AI 服务配置
@@ -17,6 +18,8 @@ export interface AIServiceConfig {
   apiKey: string;
   /** 模型名称 */
   model: string;
+  /** 自定义 API URL（当 provider 为 'custom' 时使用） */
+  customApiUrl?: string;
   /** 最大重试次数 */
   maxRetries?: number;
   /** 重试延迟（毫秒） */
@@ -78,6 +81,23 @@ export class AIService implements IAIService {
           break;
         case 'gemini':
           await this.processGeminiStream(request, onChunk, this.abortController.signal);
+          break;
+        case 'deepseek':
+        case 'kimi':
+        case 'chatglm':
+        case 'baichuan':
+        case 'minimax':
+        case 'custom':
+          await this.processOpenAICompatibleStream(request, onChunk, this.abortController.signal);
+          break;
+        case 'qwen':
+          await this.processQwenStream(request, onChunk, this.abortController.signal);
+          break;
+        case 'ernie':
+          await this.processErnieStream(request, onChunk, this.abortController.signal);
+          break;
+        case 'spark':
+          await this.processSparkStream(request, onChunk, this.abortController.signal);
           break;
         default:
           throw new Error(`不支持的 LLM 提供商: ${this.config.provider}`);
@@ -328,6 +348,11 @@ export class AIService implements IAIService {
    * 构建提示词
    */
   private buildPrompt(request: AIRequest): string {
+    // 如果是 custom 操作，直接返回内容（内容本身就是完整的提示词）
+    if (request.operation === 'custom') {
+      return request.content;
+    }
+    
     const operationPrompts = {
       polish: '请润色以下文本，使其更加流畅、专业和易读，保持原意不变：\n\n',
       expand: '请扩展以下文本，添加更多细节、例子和解释，使内容更加丰富：\n\n',
@@ -383,5 +408,281 @@ export class AIService implements IAIService {
    */
   private delay(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  /**
+   * 处理 OpenAI 兼容格式的流式响应
+   * 支持：DeepSeek、Kimi、ChatGLM、百川智能、MiniMax、自定义 API
+   */
+  private async processOpenAICompatibleStream(
+    request: AIRequest,
+    onChunk: (chunk: AIStreamChunk) => void,
+    signal: AbortSignal
+  ): Promise<void> {
+    const prompt = this.buildPrompt(request);
+    const providerInfo = getLLMProviderInfo(this.config.provider);
+    
+    // 获取 API URL
+    let apiUrl = providerInfo?.apiUrl || '';
+    if (this.config.provider === 'custom') {
+      if (!this.config.customApiUrl) {
+        throw new Error('自定义 API 需要提供 customApiUrl');
+      }
+      apiUrl = this.config.customApiUrl;
+    }
+    
+    const response = await this.fetchWithRetry(apiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${this.config.apiKey}`
+      },
+      body: JSON.stringify({
+        model: this.config.model,
+        messages: [
+          {
+            role: 'user',
+            content: prompt
+          }
+        ],
+        stream: true,
+        temperature: 0.7
+      }),
+      signal
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        errorData.error?.message || 
+        `${providerInfo?.name || '自定义'} API 请求失败: ${response.status} ${response.statusText}`
+      );
+    }
+
+    await this.processSSEStream(response, onChunk, 'openai');
+  }
+
+  /**
+   * 处理通义千问流式响应
+   */
+  private async processQwenStream(
+    request: AIRequest,
+    onChunk: (chunk: AIStreamChunk) => void,
+    signal: AbortSignal
+  ): Promise<void> {
+    const prompt = this.buildPrompt(request);
+    
+    const response = await this.fetchWithRetry('https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${this.config.apiKey}`,
+        'X-DashScope-SSE': 'enable'
+      },
+      body: JSON.stringify({
+        model: this.config.model,
+        input: {
+          messages: [
+            {
+              role: 'user',
+              content: prompt
+            }
+          ]
+        },
+        parameters: {
+          result_format: 'message',
+          incremental_output: true
+        }
+      }),
+      signal
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        errorData.message || 
+        `通义千问 API 请求失败: ${response.status} ${response.statusText}`
+      );
+    }
+
+    await this.processQwenSSEStream(response, onChunk);
+  }
+
+  /**
+   * 处理通义千问 SSE 流
+   */
+  private async processQwenSSEStream(
+    response: Response,
+    onChunk: (chunk: AIStreamChunk) => void
+  ): Promise<void> {
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('无法读取响应流');
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        
+        if (done) {
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          
+          if (!trimmedLine || trimmedLine.startsWith(':')) {
+            continue;
+          }
+
+          if (trimmedLine.startsWith('data:')) {
+            const data = trimmedLine.slice(5).trim();
+            
+            try {
+              const parsed = JSON.parse(data);
+              const delta = parsed.output?.choices?.[0]?.message?.content || '';
+              
+              if (delta) {
+                onChunk({ delta, done: false });
+              }
+              
+              // 检查是否完成
+              if (parsed.output?.finish_reason) {
+                break;
+              }
+            } catch (e) {
+              console.warn('解析通义千问 SSE 数据失败:', e);
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  /**
+   * 处理文心一言流式响应
+   */
+  private async processErnieStream(
+    request: AIRequest,
+    onChunk: (chunk: AIStreamChunk) => void,
+    signal: AbortSignal
+  ): Promise<void> {
+    const prompt = this.buildPrompt(request);
+    
+    // 文心一言需要使用 access_token
+    // 这里简化处理，假设 apiKey 就是 access_token
+    // 实际使用时需要先通过 API Key 和 Secret Key 获取 access_token
+    const response = await this.fetchWithRetry(
+      `https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/${this.config.model}?access_token=${this.config.apiKey}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          messages: [
+            {
+              role: 'user',
+              content: prompt
+            }
+          ],
+          stream: true
+        }),
+        signal
+      }
+    );
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        errorData.error_msg || 
+        `文心一言 API 请求失败: ${response.status} ${response.statusText}`
+      );
+    }
+
+    await this.processErnieSSEStream(response, onChunk);
+  }
+
+  /**
+   * 处理文心一言 SSE 流
+   */
+  private async processErnieSSEStream(
+    response: Response,
+    onChunk: (chunk: AIStreamChunk) => void
+  ): Promise<void> {
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('无法读取响应流');
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        
+        if (done) {
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          
+          if (!trimmedLine || trimmedLine.startsWith(':')) {
+            continue;
+          }
+
+          if (trimmedLine.startsWith('data:')) {
+            const data = trimmedLine.slice(5).trim();
+            
+            try {
+              const parsed = JSON.parse(data);
+              const delta = parsed.result || '';
+              
+              if (delta) {
+                onChunk({ delta, done: false });
+              }
+              
+              // 检查是否完成
+              if (parsed.is_end) {
+                break;
+              }
+            } catch (e) {
+              console.warn('解析文心一言 SSE 数据失败:', e);
+            }
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  /**
+   * 处理讯飞星火流式响应
+   * 注意：讯飞星火使用 WebSocket，这里提供简化的 HTTP 实现
+   * 实际使用时建议使用 WebSocket 连接
+   */
+  private async processSparkStream(
+    request: AIRequest,
+    onChunk: (chunk: AIStreamChunk) => void,
+    signal: AbortSignal
+  ): Promise<void> {
+    // 讯飞星火主要使用 WebSocket，这里抛出提示
+    throw new Error('讯飞星火需要使用 WebSocket 连接，当前版本暂不支持。建议使用其他提供商或等待后续更新。');
   }
 }

@@ -156,6 +156,82 @@ export class LocalStorageAdapter implements IStorageService {
   }
 
   /**
+   * 创建新笔记
+   * @param note 要创建的笔记对象
+   */
+  async createNote(note: Note): Promise<void> {
+    try {
+      // 读取现有笔记
+      const notes = this.readNotesFromStorage();
+      
+      // 检查是否已存在相同 ID 的笔记
+      const existingIndex = notes.findIndex(n => n.id === note.id);
+      
+      if (existingIndex >= 0) {
+        throw new StorageError(
+          `笔记 ID 已存在: ${note.id}`,
+          'DUPLICATE_ID'
+        );
+      }
+      
+      // 添加新笔记
+      notes.push(note);
+      
+      // 写入存储
+      this.writeNotesToStorage(notes);
+    } catch (error) {
+      // 重新抛出 StorageError
+      if (error instanceof StorageError) {
+        throw error;
+      }
+      
+      // 包装其他错误
+      throw new StorageError(
+        `创建笔记失败: ${error instanceof Error ? error.message : '未知错误'}`,
+        'CREATE_ERROR'
+      );
+    }
+  }
+
+  /**
+   * 更新笔记
+   * @param note 要更新的笔记对象
+   */
+  async updateNote(note: Note): Promise<void> {
+    try {
+      // 读取现有笔记
+      const notes = this.readNotesFromStorage();
+      
+      // 查找要更新的笔记
+      const existingIndex = notes.findIndex(n => n.id === note.id);
+      
+      if (existingIndex < 0) {
+        throw new StorageError(
+          `笔记不存在: ${note.id}`,
+          'NOTE_NOT_FOUND'
+        );
+      }
+      
+      // 更新笔记
+      notes[existingIndex] = note;
+      
+      // 写入存储
+      this.writeNotesToStorage(notes);
+    } catch (error) {
+      // 重新抛出 StorageError
+      if (error instanceof StorageError) {
+        throw error;
+      }
+      
+      // 包装其他错误
+      throw new StorageError(
+        `更新笔记失败: ${error instanceof Error ? error.message : '未知错误'}`,
+        'UPDATE_ERROR'
+      );
+    }
+  }
+
+  /**
    * 保存笔记
    * 如果笔记已存在（相同 ID），则更新；否则添加新笔记
    * @param note 要保存的笔记对象

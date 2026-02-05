@@ -77,8 +77,8 @@ export class NoteService implements INoteService {
         updatedAt: now
       };
       
-      // 保存到存储
-      await this.storageService.saveNote(note);
+      // 使用 createNote 方法保存到存储
+      await this.storageService.createNote(note);
       
       return note;
     } catch (error) {
@@ -135,27 +135,19 @@ export class NoteService implements INoteService {
    */
   async updateNote(id: string, updates: Partial<Note>): Promise<Note> {
     try {
-      // 获取现有笔记
-      const existingNote = await this.getNoteById(id);
-      
-      if (!existingNote) {
-        throw new NoteServiceError(
-          `笔记不存在: ${id}`,
-          'NOTE_NOT_FOUND'
-        );
-      }
-      
-      // 合并更新，自动更新 updatedAt 时间戳
+      // 构建更新后的笔记对象
+      // 注意：这里假设调用方已经提供了必要的字段
       const updatedNote: Note = {
-        ...existingNote,
-        ...updates,
-        id: existingNote.id, // 确保 ID 不被修改
-        createdAt: existingNote.createdAt, // 确保创建时间不被修改
-        updatedAt: Date.now() // 自动更新修改时间
+        id,
+        title: updates.title || '',
+        content: updates.content || '',
+        createdAt: updates.createdAt || Date.now(),
+        updatedAt: Date.now(), // 自动更新修改时间
+        ...updates
       };
       
-      // 保存到存储
-      await this.storageService.saveNote(updatedNote);
+      // 使用 updateNote 方法保存到存储
+      await this.storageService.updateNote(updatedNote);
       
       return updatedNote;
     } catch (error) {

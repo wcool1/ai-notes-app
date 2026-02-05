@@ -76,7 +76,19 @@ export interface IAIService {
  */
 export interface IStorageService {
   /**
-   * 保存笔记
+   * 创建新笔记
+   * @param note 要创建的笔记对象
+   */
+  createNote(note: Note): Promise<void>;
+  
+  /**
+   * 更新笔记
+   * @param note 要更新的笔记对象
+   */
+  updateNote(note: Note): Promise<void>;
+  
+  /**
+   * 保存笔记（兼容旧接口，内部会判断创建或更新）
    * @param note 要保存的笔记对象
    */
   saveNote(note: Note): Promise<void>;
