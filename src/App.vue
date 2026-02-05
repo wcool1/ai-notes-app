@@ -13,34 +13,82 @@
  * 验证需求：1.1, 1.2, 1.3, 1.4, 3.1, 3.2, 3.3, 4.1, 4.2, 4.3, 4.4, 5.1, 5.2, 15.2, 15.6
  */
 
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import NoteList from './components/NoteList.vue';
 import NoteDetail from './components/NoteDetail.vue';
 import AIModal from './components/AIModal.vue';
 import ConfigModal from './components/ConfigModal.vue';
 import ToastContainer from './components/ToastContainer.vue';
+import CollaborationStatus from './components/CollaborationStatus.vue';
 import { NoteService } from './services/NoteService';
 import { AIService } from './services/AIService';
-import { LocalStorageAdapter } from './services/LocalStorageAdapter';
+import { RemoteStorageAdapter } from './services/RemoteStorageAdapter';
+import { RealtimeService } from './services/RealtimeService';
 import { ToastService } from './services/ToastService';
 import type { Note } from './types/note';
 import type { AIStreamChunk } from './types/note';
 import type { AppConfig } from './types/config';
+import type { NoteChange, CollaborationUser } from './services/RealtimeService';
 
 // LocalStorage 配置键名
 const CONFIG_STORAGE_KEY = 'ai-notes-app:config';
+const CATEGORIES_STORAGE_KEY = 'ai-notes-app:categories';
 
-// 初始化服务
-const storageService = new LocalStorageAdapter();
+// 初始化服务 - 使用远程存储适配器连接后端
+const storageService = new RemoteStorageAdapter({
+  apiUrl: 'http://localhost:3001'
+});
 const noteService = new NoteService(storageService);
 
 // AI 服务将在配置加载后初始化
 let aiService: AIService;
 
+// 实时协作服务
+let realtimeService: RealtimeService | null = null;
+
 // 应用状态
 const notes = ref<Note[]>([]);
 const selectedNote = ref<Note | null>(null);
 const isLoading = ref(true);
+
+// 分类状态
+const categories = ref<string[]>(loadCategoriesFromStorage());
+const selectedCategory = ref<string | null>(null);
+
+/**
+ * 从 LocalStorage 加载分类列表
+ */
+function loadCategoriesFromStorage(): string[] {
+  try {
+    const data = localStorage.getItem(CATEGORIES_STORAGE_KEY);
+    if (data) {
+      const parsed = JSON.parse(data);
+      // 如果有保存的分类，使用保存的；否则使用默认分类
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : ['工作', '学习', '生活', '想法'];
+    }
+  } catch (error) {
+    console.error('加载分类列表失败:', error);
+  }
+  // 默认分类
+  return ['工作', '学习', '生活', '想法'];
+}
+
+/**
+ * 保存分类列表到 LocalStorage
+ */
+function saveCategoriesToStorage() {
+  try {
+    localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(categories.value));
+  } catch (error) {
+    console.error('保存分类列表失败:', error);
+    ToastService.error('保存分类失败');
+  }
+}
+
+// 实时协作状态
+const isRealtimeConnected = ref(false);
+const collaborators = ref<CollaborationUser[]>([]);
+const currentUserName = ref(getUserName());
 
 // Toast 容器引用
 const toastContainerRef = ref<InstanceType<typeof ToastContainer> | null>(null);
@@ -82,6 +130,139 @@ function initializeAIService(config: AppConfig) {
     model: config.llmModel,
     customApiUrl: config.customApiUrl
   });
+}
+
+/**
+ * 生成用户 ID
+ */
+function generateUserId(): string {
+  const stored = localStorage.getItem('ai-notes-app:userId');
+  if (stored) return stored;
+  
+  const userId = `user-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  localStorage.setItem('ai-notes-app:userId', userId);
+  return userId;
+}
+
+/**
+ * 获取用户名
+ */
+function getUserName(): string {
+  const stored = localStorage.getItem('ai-notes-app:userName');
+  if (stored) return stored;
+  
+  const userName = `用户${Math.floor(Math.random() * 1000)}`;
+  localStorage.setItem('ai-notes-app:userName', userName);
+  return userName;
+}
+
+/**
+ * 初始化实时协作服务
+ */
+function initializeRealtimeService() {
+  try {
+    const userId = generateUserId();
+    const userName = getUserName();
+    
+    realtimeService = new RealtimeService({
+      wsUrl: 'ws://localhost:3001/ws',
+      userId: userId,
+      userName: userName
+    });
+
+    // 监听连接状态变化
+    realtimeService.onConnectionChange((connected) => {
+      isRealtimeConnected.value = connected;
+      if (connected) {
+        ToastService.success('实时协作已连接');
+      } else {
+        ToastService.warning('实时协作已断开');
+      }
+    });
+
+    // 监听笔记变更
+    realtimeService.onNoteChange((change: NoteChange) => {
+      handleRemoteNoteChange(change);
+    });
+
+    // 监听用户列表更新
+    realtimeService.onUsersUpdate((users: CollaborationUser[]) => {
+      const currentUserId = generateUserId();
+      const newCollaborators = users.filter(u => u.id !== currentUserId);
+      
+      // 使用新数组替换，确保 Vue 响应式更新
+      collaborators.value = [...newCollaborators];
+    });
+
+    // 连接到服务器
+    realtimeService.connect();
+  } catch (error) {
+    console.error('初始化实时协作服务失败:', error);
+    ToastService.error('实时协作服务初始化失败');
+  }
+}
+
+/**
+ * 处理远程笔记变更
+ */
+async function handleRemoteNoteChange(change: NoteChange) {
+  try {
+    switch (change.type) {
+      case 'create':
+        // 远程创建了新笔记
+        if (change.data && change.data.id) {
+          const existingNote = notes.value.find(n => n.id === change.data.id);
+          if (!existingNote) {
+            // 重新加载笔记列表
+            await loadNotes();
+            ToastService.info(`${change.userId} 创建了新笔记`);
+          }
+        }
+        break;
+
+      case 'update':
+        // 远程更新了笔记
+        const noteIndex = notes.value.findIndex(n => n.id === change.noteId);
+        if (noteIndex !== -1 && change.data) {
+          const currentNote = notes.value[noteIndex];
+          if (currentNote) {
+            // 更新笔记列表中的笔记
+            notes.value[noteIndex] = {
+              id: currentNote.id,
+              title: change.data.title ?? currentNote.title,
+              content: change.data.content ?? currentNote.content,
+              createdAt: currentNote.createdAt,
+              updatedAt: change.timestamp,
+              category: change.data.category ?? currentNote.category,
+              syncStatus: currentNote.syncStatus
+            };
+
+            // 如果是当前选中的笔记，也更新选中状态
+            if (selectedNote.value?.id === change.noteId) {
+              selectedNote.value = notes.value[noteIndex];
+            }
+          }
+        }
+        break;
+
+      case 'delete':
+        // 远程删除了笔记
+        const deleteIndex = notes.value.findIndex(n => n.id === change.noteId);
+        if (deleteIndex !== -1) {
+          notes.value.splice(deleteIndex, 1);
+
+          // 如果删除的是当前选中的笔记，切换到第一个笔记
+          if (selectedNote.value?.id === change.noteId) {
+            selectedNote.value = notes.value.length > 0 ? (notes.value[0] ?? null) : null;
+          }
+
+          ToastService.info(`${change.userId} 删除了笔记`);
+        }
+        break;
+    }
+  } catch (error) {
+    console.error('处理远程笔记变更失败:', error);
+  }
 }
 
 /**
@@ -134,6 +315,40 @@ function openSettings() {
 }
 
 /**
+ * 计算属性：按分类筛选的笔记列表
+ */
+const filteredNotes = computed(() => {
+  if (!selectedCategory.value) {
+    return notes.value;
+  }
+  
+  // 空字符串表示未分类
+  if (selectedCategory.value === '') {
+    return notes.value.filter(note => !note.category);
+  }
+  
+  return notes.value.filter(note => note.category === selectedCategory.value);
+});
+
+/**
+ * 计算属性：每个分类的笔记数量
+ */
+const categoryCount = computed(() => {
+  const count: Record<string, number> = {};
+  categories.value.forEach(cat => {
+    count[cat] = notes.value.filter(n => n.category === cat).length;
+  });
+  return count;
+});
+
+/**
+ * 计算属性：未分类笔记数量
+ */
+const uncategorizedCount = computed(() => {
+  return notes.value.filter(n => !n.category).length;
+});
+
+/**
  * 加载所有笔记
  * 验证需求：10.1 - 应用启动时间 < 3 秒
  */
@@ -144,7 +359,7 @@ async function loadNotes() {
     
     // 如果有笔记且没有选中的笔记，自动选中第一个
     if (notes.value.length > 0 && !selectedNote.value) {
-      selectedNote.value = notes.value[0];
+      selectedNote.value = notes.value[0] ?? null;
     }
   } catch (error) {
     const message = `加载笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
@@ -163,6 +378,20 @@ function handleNoteSelect(noteId: string) {
   const note = notes.value.find(n => n.id === noteId);
   if (note) {
     selectedNote.value = note;
+    
+    // 通知实时服务当前编辑的笔记
+    if (realtimeService && isRealtimeConnected.value) {
+      realtimeService.setCurrentNote(noteId);
+    }
+  }
+}
+
+/**
+ * 处理光标位置更新
+ */
+function handleCursorUpdate(position: number) {
+  if (selectedNote.value && realtimeService && isRealtimeConnected.value) {
+    realtimeService.updateCursorPosition(selectedNote.value.id, position);
   }
 }
 
@@ -178,6 +407,17 @@ async function handleNoteCreate() {
     
     // 显示成功提示
     ToastService.success('笔记创建成功');
+
+    // 推送创建事件到实时协作服务
+    if (realtimeService && isRealtimeConnected.value) {
+      realtimeService.pushChange({
+        noteId: newNote.id,
+        userId: generateUserId(),
+        type: 'create',
+        data: newNote,
+        timestamp: newNote.createdAt
+      });
+    }
   } catch (error) {
     const message = `创建笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
     ToastService.error(message);
@@ -191,10 +431,8 @@ async function handleNoteCreate() {
  */
 async function handleNoteUpdate(updatedNote: Note) {
   try {
-    await noteService.updateNote(updatedNote.id, {
-      title: updatedNote.title,
-      content: updatedNote.content
-    });
+    // 传递完整的笔记对象给 updateNote
+    await noteService.updateNote(updatedNote.id, updatedNote);
     
     // 更新本地状态
     const index = notes.value.findIndex((n: Note) => n.id === updatedNote.id);
@@ -205,6 +443,20 @@ async function handleNoteUpdate(updatedNote: Note) {
     // 更新选中的笔记
     if (selectedNote.value?.id === updatedNote.id) {
       selectedNote.value = updatedNote;
+    }
+
+    // 推送变更到实时协作服务
+    if (realtimeService && isRealtimeConnected.value) {
+      realtimeService.pushChange({
+        noteId: updatedNote.id,
+        userId: generateUserId(),
+        type: 'update',
+        data: {
+          title: updatedNote.title,
+          content: updatedNote.content
+        },
+        timestamp: updatedNote.updatedAt
+      });
     }
   } catch (error) {
     console.error('更新笔记失败:', error);
@@ -222,11 +474,22 @@ async function handleNoteDelete(noteId: string) {
     
     // 如果删除的是当前选中的笔记，选中第一个笔记或清空选择
     if (selectedNote.value?.id === noteId) {
-      selectedNote.value = notes.value.length > 0 ? notes.value[0] : null;
+      selectedNote.value = notes.value.length > 0 ? (notes.value[0] ?? null) : null;
     }
     
     // 显示成功提示
     ToastService.success('笔记已删除');
+
+    // 推送删除事件到实时协作服务
+    if (realtimeService && isRealtimeConnected.value) {
+      realtimeService.pushChange({
+        noteId,
+        userId: generateUserId(),
+        type: 'delete',
+        data: {},
+        timestamp: Date.now()
+      });
+    }
   } catch (error) {
     const message = `删除笔记失败: ${error instanceof Error ? error.message : '未知错误'}`;
     ToastService.error(message);
@@ -400,6 +663,54 @@ function handleAIReject() {
 }
 
 /**
+ * 处理分类选择
+ */
+function handleCategorySelect(category: string | null) {
+  selectedCategory.value = category;
+}
+
+/**
+ * 处理添加分类
+ */
+function handleCategoryAdd() {
+  const categoryName = prompt('请输入新分类名称：');
+  if (categoryName && categoryName.trim()) {
+    const trimmedName = categoryName.trim();
+    if (!categories.value.includes(trimmedName)) {
+      categories.value.push(trimmedName);
+      saveCategoriesToStorage(); // 保存到 localStorage
+      ToastService.success(`分类"${trimmedName}"已添加`);
+    } else {
+      ToastService.warning('该分类已存在');
+    }
+  }
+}
+
+/**
+ * 处理删除分类
+ */
+function handleCategoryDelete(category: string) {
+  categories.value = categories.value.filter(c => c !== category);
+  
+  // 清除该分类下所有笔记的分类标记
+  notes.value.forEach(note => {
+    if (note.category === category) {
+      note.category = undefined;
+      // 更新笔记到后端
+      handleNoteUpdate(note);
+    }
+  });
+  
+  // 如果当前筛选的是被删除的分类，切换到全部笔记
+  if (selectedCategory.value === category) {
+    selectedCategory.value = null;
+  }
+  
+  saveCategoriesToStorage(); // 保存到 localStorage
+  ToastService.success(`分类"${category}"已删除`);
+}
+
+/**
  * 组件挂载时加载笔记和检查配置
  * 验证需求：10.1 - 应用启动时间 < 3 秒
  */
@@ -414,6 +725,19 @@ onMounted(() => {
   
   // 加载笔记（异步，不阻塞界面显示）
   loadNotes();
+
+  // 初始化实时协作服务
+  initializeRealtimeService();
+});
+
+/**
+ * 组件卸载时清理资源
+ */
+onUnmounted(() => {
+  // 断开实时协作连接
+  if (realtimeService) {
+    realtimeService.disconnect();
+  }
 });
 </script>
 
@@ -429,15 +753,23 @@ onMounted(() => {
           <span class="title-icon">📝</span>
           AI 笔记应用
         </h1>
-        <button
-          class="btn-settings"
-          @click="openSettings"
-          aria-label="打开设置"
-          title="设置"
-        >
-          <span class="settings-icon">⚙️</span>
-          <span class="settings-text">设置</span>
-        </button>
+        <div class="header-right">
+          <!-- 协作状态 -->
+          <CollaborationStatus
+            :connected="isRealtimeConnected"
+            :collaborators="collaborators"
+            :current-user-name="currentUserName"
+          />
+          <button
+            class="btn-settings"
+            @click="openSettings"
+            aria-label="打开设置"
+            title="设置"
+          >
+            <span class="settings-icon">⚙️</span>
+            <span class="settings-text">设置</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -446,11 +778,18 @@ onMounted(() => {
       <!-- 左侧：笔记列表 -->
       <aside class="app-sidebar">
         <NoteList
-          :notes="notes"
+          :notes="filteredNotes"
           :selected-note-id="selectedNote?.id"
+          :categories="categories"
+          :selected-category="selectedCategory"
+          :category-count="categoryCount"
+          :uncategorized-count="uncategorizedCount"
           @note-select="handleNoteSelect"
           @note-create="handleNoteCreate"
           @note-delete="handleNoteDelete"
+          @category-select="handleCategorySelect"
+          @category-add="handleCategoryAdd"
+          @category-delete="handleCategoryDelete"
         />
       </aside>
 
@@ -473,8 +812,11 @@ onMounted(() => {
         <NoteDetail
           v-else
           :note="selectedNote"
+          :collaborators="collaborators"
+          :categories="categories"
           @note-update="handleNoteUpdate"
           @ai-trigger="handleAITrigger"
+          @cursor-update="handleCursorUpdate"
         />
       </main>
     </div>
@@ -533,6 +875,12 @@ onMounted(() => {
   align-items: center;
   padding: 0.875rem 1.5rem;
   max-width: 100%;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
 }
 
 .app-title {
@@ -690,6 +1038,13 @@ onMounted(() => {
 @media (max-width: 768px) {
   .header-content {
     padding: 0.75rem 1rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .header-right {
+    gap: 0.5rem;
+    flex-wrap: wrap;
   }
 
   .app-title {

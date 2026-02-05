@@ -5,10 +5,30 @@ import { ToastService } from './services/ToastService'
 
 /**
  * 创建 Vue 应用实例
- * 配置全局错误处理器
+ * 配置全局错误处理器和自定义指令
  * 验证需求：10.1, 10.2 - 错误处理与用户体验
  */
 const app = createApp(App)
+
+/**
+ * 自定义指令：点击外部关闭
+ * 用于下拉菜单等组件
+ */
+app.directive('click-outside', {
+  mounted(el, binding) {
+    el.clickOutsideEvent = (event: Event) => {
+      // 检查点击是否在元素外部
+      if (!(el === event.target || el.contains(event.target as Node))) {
+        // 调用绑定的方法
+        binding.value(event)
+      }
+    }
+    document.addEventListener('click', el.clickOutsideEvent)
+  },
+  unmounted(el) {
+    document.removeEventListener('click', el.clickOutsideEvent)
+  }
+})
 
 /**
  * 全局错误处理器
