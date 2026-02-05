@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * NoteDetail 组件
- * 显示和编辑笔记详情,支持文本选择检测、AI 处理和 Markdown 渲染
+ * 显示和编辑笔记详情,支持文本选择检测、AI 处理、Markdown 渲染和分类选择
  * 
  * 功能:
  * - 显示和编辑笔记标题
@@ -10,14 +10,58 @@
  * - 编辑/预览模式切换
  * - 检测用户选中的文本
  * - 触发 AI 处理功能
- * - 实时更新笔记数据
+ * - 实时更新笔记数据（带防抖优化）
+ * - 实时协作：光标位置同步
+ * - 分类选择
  * 
- * 验证需求:1.2, 1.3, 3.1, 3.4, 9.1, 9.2, 15.2, 15.6
+ * 验证需求:1.2, 1.3, 3.1, 3.4, 9.1, 9.2, 11.4, 15.2, 15.6
  */
 
-import { ref, watch, computed } from 'vue';
+import { ref, watch, computed, onUnmounted } from 'vue';
 import { marked } from 'marked';
-import type { Note } from '../types/note';
+import type { Note, TagConfig } from '../types/note';
+import type { CollaborationUser } from '../services/RealtimeService';
+import CategorySelector from './CategorySelector.vue';
+import TagSelector from './TagSelector.vue';
+
+/**
+ * 节流函数
+ * @param fn 要节流的函数
+ * @param delay 延迟时间（毫秒）
+ * @returns 节流后的函数
+ */
+function throttle<T extends (...args: any[]) => any>(fn: T, delay: number): (...args: Parameters<T>) => void {
+  let lastCall = 0;
+  
+  return function(this: any, ...args: Parameters<T>) {
+    const now = Date.now();
+    if (now - lastCall >= delay) {
+      lastCall = now;
+      fn.apply(this, args);
+    }
+  };
+}
+
+/**
+ * 防抖函数
+ * @param fn 要防抖的函数
+ * @param delay 延迟时间（毫秒）
+ * @returns 防抖后的函数
+ */
+function debounce<T extends (...args: any[]) => any>(fn: T, delay: number): (...args: Parameters<T>) => void {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  
+  return function(this: any, ...args: Parameters<T>) {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+    
+    timeoutId = setTimeout(() => {
+      fn.apply(this, args);
+      timeoutId = null;
+    }, delay);
+  };
+}
 
 /**
  * Props 接口
@@ -25,6 +69,12 @@ import type { Note } from '../types/note';
 interface Props {
   /** 当前笔记对象 */
   note: Note;
+  /** 协作用户列表（包含光标位置） */
+  collaborators?: CollaborationUser[];
+  /** 所有分类列表 */
+  categories?: string[];
+  /** 所有标签配置 */
+  tags?: TagConfig[];
 }
 
 /**
@@ -35,10 +85,19 @@ interface Emits {
   (e: 'note-update', note: Note): void;
   /** AI 处理触发事件,可选参数为选中的文本 */
   (e: 'ai-trigger', selectedText?: string): void;
+  /** 光标位置更新事件 */
+  (e: 'cursor-update', position: number): void;
+  /** 标签变更事件 */
+  (e: 'tags-change', tags: string[]): void;
+  /** 创建新标签事件 */
+  (e: 'tag-create', tagName: string): void;
 }
 
 // 定义 props 和 emits
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), {
+  categories: () => [],
+  tags: () => []
+});
 const emit = defineEmits<Emits>();
 
 // 本地编辑状态
@@ -98,30 +157,115 @@ const toggleMode = () => {
 };
 
 /**
- * 处理标题变化
- * 实时更新笔记数据
+ * 触发笔记更新事件（实际更新函数）
  */
-const handleTitleChange = () => {
+const emitNoteUpdate = () => {
   const updatedNote: Note = {
     ...props.note,
     title: localTitle.value,
+    content: localContent.value,
     updatedAt: Date.now()
   };
   emit('note-update', updatedNote);
 };
 
 /**
+ * 防抖后的更新函数（500ms 延迟）
+ */
+const debouncedUpdate = debounce(emitNoteUpdate, 500);
+
+/**
+ * 处理标题变化
+ * 使用防抖优化，避免频繁更新
+ */
+const handleTitleChange = () => {
+  debouncedUpdate();
+};
+
+/**
  * 处理内容变化
- * 实时更新笔记数据
+ * 使用防抖优化，避免频繁更新
  */
 const handleContentChange = () => {
-  const updatedNote: Note = {
-    ...props.note,
-    content: localContent.value,
-    updatedAt: Date.now()
-  };
-  emit('note-update', updatedNote);
+  debouncedUpdate();
+  
+  // 同时更新光标位置
+  handleCursorMove();
 };
+
+/**
+ * 处理光标移动（节流优化，200ms）
+ */
+const handleCursorMove = throttle(() => {
+  if (!contentTextarea.value) return;
+  
+  const position = contentTextarea.value.selectionStart;
+  emit('cursor-update', position);
+}, 200);
+
+/**
+ * 计算光标在编辑器中的位置（精确版本）
+ */
+const getCursorPosition = (position: number) => {
+  if (!contentTextarea.value) {
+    return { top: 0, left: 0 };
+  }
+  
+  const textarea = contentTextarea.value;
+  const text = localContent.value.substring(0, position);
+  const lines = text.split('\n');
+  const lineNumber = lines.length - 1;
+  const currentLineText = lines[lines.length - 1];
+  
+  // 获取 textarea 的样式
+  const style = window.getComputedStyle(textarea);
+  const lineHeight = parseFloat(style.lineHeight) || 24;
+  const paddingTop = parseFloat(style.paddingTop) || 0;
+  const paddingLeft = parseFloat(style.paddingLeft) || 0;
+  
+  // 计算垂直位置
+  const top = lineNumber * lineHeight + paddingTop;
+  
+  // 使用 Canvas 精确测量文本宽度
+  let left = paddingLeft;
+  if (currentLineText && currentLineText.length > 0) {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (context) {
+      // 设置与 textarea 相同的字体
+      const fontSize = style.fontSize;
+      const fontFamily = style.fontFamily;
+      const fontWeight = style.fontWeight;
+      context.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+      
+      // 测量当前行到光标位置的文本宽度
+      const metrics = context.measureText(currentLineText);
+      left += metrics.width;
+    }
+  }
+  
+  return { top, left };
+};
+
+/**
+ * 判断光标标签应该显示在上方还是下方
+ */
+const getCursorLabelPosition = (cursorTop: number) => {
+  // 如果光标距离顶部小于 30px，标签显示在下方
+  return cursorTop < 30 ? 'bottom' : 'top';
+};
+
+/**
+ * 获取当前笔记的协作者（正在编辑此笔记的用户）
+ */
+const currentNoteCollaborators = computed(() => {
+  if (!props.collaborators) return [];
+  
+  return props.collaborators.filter(user => 
+    user.currentNoteId === props.note.id && 
+    user.cursorPosition !== undefined
+  );
+});
 
 /**
  * 处理文本选择
@@ -223,6 +367,26 @@ const formatDateTime = (timestamp: number): string => {
     minute: '2-digit'
   });
 };
+
+/**
+ * 处理分类变化
+ */
+const handleCategoryChange = (category: string | undefined) => {
+  const updatedNote: Note = {
+    ...props.note,
+    category,
+    updatedAt: Date.now()
+  };
+  emit('note-update', updatedNote);
+};
+
+/**
+ * 组件卸载时清理防抖定时器
+ */
+onUnmounted(() => {
+  // 组件卸载时立即保存未保存的更改
+  emitNoteUpdate();
+});
 </script>
 
 <template>
@@ -235,12 +399,30 @@ const formatDateTime = (timestamp: number): string => {
         </span>
       </div>
       <div class="header-actions">
-        <button 
-          class="btn-mode-toggle"
-          @click="toggleMode"
-          :title="isEditMode ? '切换到预览模式' : '切换到编辑模式'"
-          aria-label="切换模式"
-        >
+        <div class="metadata-row">
+          <!-- 分类选择器 -->
+          <CategorySelector
+            :categories="categories"
+            :selected-category="note.category"
+            @category-change="handleCategoryChange"
+          />
+          
+          <!-- 标签选择器 -->
+          <TagSelector
+            :tags="tags"
+            :selected-tags="note.tags || []"
+            @tags-change="(newTags) => emit('tags-change', newTags)"
+            @tag-create="(tagName) => emit('tag-create', tagName)"
+          />
+        </div>
+        
+        <div class="action-buttons">
+          <button 
+            class="btn-mode-toggle"
+            @click="toggleMode"
+            :title="isEditMode ? '切换到预览模式' : '切换到编辑模式'"
+            aria-label="切换模式"
+          >
           <svg v-if="isEditMode" class="mode-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M15 12C15 13.6569 13.6569 15 12 15C10.3431 15 9 13.6569 9 12C9 10.3431 10.3431 9 12 9C13.6569 9 15 10.3431 15 12Z" stroke="currentColor" stroke-width="2"/>
             <path d="M12 5C7 5 2.73 8.11 1 12.5C2.73 16.89 7 20 12 20C17 20 21.27 16.89 23 12.5C21.27 8.11 17 5 12 5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -265,7 +447,6 @@ const formatDateTime = (timestamp: number): string => {
             <span class="btn-text">AI 工具</span>
             <span class="expand-icon" :class="{ 'rotated': isAIToolbarExpanded }">▼</span>
           </button>
-          
           <!-- 展开的快捷操作按钮组 -->
           <Transition name="toolbar-expand">
             <div v-if="isAIToolbarExpanded" class="ai-actions-group">
@@ -302,6 +483,7 @@ const formatDateTime = (timestamp: number): string => {
             </div>
           </Transition>
         </div>
+        </div>
       </div>
     </div>
 
@@ -318,17 +500,36 @@ const formatDateTime = (timestamp: number): string => {
       />
 
       <!-- 编辑模式:内容编辑器 -->
-      <textarea
-        v-if="isEditMode"
-        ref="contentTextarea"
-        v-model="localContent"
-        class="note-content-textarea"
-        placeholder="开始写笔记...支持 Markdown 语法"
-        @input="handleContentChange"
-        @mouseup="handleTextSelection"
-        @keyup="handleTextSelection"
-        aria-label="笔记内容"
-      ></textarea>
+      <div v-if="isEditMode" class="editor-container">
+        <textarea
+          ref="contentTextarea"
+          v-model="localContent"
+          class="note-content-textarea"
+          placeholder="开始写笔记...支持 Markdown 语法"
+          @input="handleContentChange"
+          @mouseup="handleTextSelection"
+          @keyup="handleTextSelection"
+          @click="handleCursorMove"
+          aria-label="笔记内容"
+        ></textarea>
+
+        <!-- 其他用户的光标 -->
+        <div
+          v-for="user in currentNoteCollaborators"
+          :key="user.id"
+          class="remote-cursor"
+          :class="{ 'label-bottom': getCursorLabelPosition(getCursorPosition(user.cursorPosition!).top) === 'bottom' }"
+          :style="{
+            top: getCursorPosition(user.cursorPosition!).top + 'px',
+            left: getCursorPosition(user.cursorPosition!).left + 'px',
+            borderColor: user.color
+          }"
+        >
+          <span class="cursor-label" :style="{ backgroundColor: user.color }">
+            {{ user.name }}
+          </span>
+        </div>
+      </div>
 
       <!-- 预览模式:Markdown 渲染 -->
       <div
@@ -376,9 +577,24 @@ const formatDateTime = (timestamp: number): string => {
 
 .header-actions {
   display: flex;
+  flex-direction: row;
   gap: 0.75rem;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
+}
+
+.metadata-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.action-buttons {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: nowrap;
 }
 
 /* AI 工具栏容器 */
@@ -515,10 +731,10 @@ const formatDateTime = (timestamp: number): string => {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.625rem 1.25rem;
+  padding: 0.625rem 1rem;
   background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   color: white;
-  border: none;
+  border: 1px solid transparent; /* 添加透明边框保持一致的盒模型 */
   border-radius: 8px;
   font-size: 0.9375rem;
   font-weight: 500;
@@ -542,8 +758,13 @@ const formatDateTime = (timestamp: number): string => {
 }
 
 .ai-icon {
-  font-size: 1.125rem;
+  font-size: 1rem; /* 改为与其他图标一致的大小 */
   line-height: 1;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* 展开图标 */
@@ -564,7 +785,65 @@ const formatDateTime = (timestamp: number): string => {
   flex-direction: column;
   padding: 1.5rem;
   overflow: hidden;
-  position: relative; /* 为浮动工具栏提供定位上下文 */
+  position: relative; /* 为浮动工具栏和光标提供定位上下文 */
+}
+
+/* 编辑器容器 */
+.editor-container {
+  flex: 1;
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* 内容编辑器样式 */
+.note-content-textarea {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0.75rem 0;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: #333333;
+  border: none;
+  outline: none;
+  background-color: transparent;
+  resize: none;
+  font-family: inherit;
+  position: relative;
+  z-index: 1;
+}
+
+/* 远程光标样式 */
+.remote-cursor {
+  position: absolute;
+  width: 2px;
+  height: 20px;
+  background-color: transparent;
+  border-left: 2px solid;
+  pointer-events: none;
+  z-index: 10;
+  transition: all 0.1s ease;
+  transform: translateY(4px); /* 向下偏移，与文字基线对齐 */
+}
+
+.cursor-label {
+  position: absolute;
+  top: -26px; /* 默认显示在上方 */
+  left: 0;
+  padding: 2px 6px;
+  font-size: 0.75rem;
+  color: white;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-weight: 500;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+  transition: top 0.2s ease;
+}
+
+/* 当光标靠近顶部时，标签显示在下方 */
+.remote-cursor.label-bottom .cursor-label {
+  top: 22px; /* 显示在光标下方 */
 }
 
 /* 标题输入框样式 */
@@ -587,21 +866,6 @@ const formatDateTime = (timestamp: number): string => {
 
 .note-title-input:focus {
   border-bottom-color: #667eea;
-}
-
-/* 内容编辑器样式 */
-.note-content-textarea {
-  flex: 1;
-  width: 100%;
-  padding: 0.75rem 0;
-  font-size: 1rem;
-  line-height: 1.6;
-  color: #333333;
-  border: none;
-  outline: none;
-  background-color: transparent;
-  resize: none;
-  font-family: inherit;
 }
 
 .note-content-textarea::placeholder {
@@ -761,6 +1025,28 @@ const formatDateTime = (timestamp: number): string => {
 
   .header-actions {
     width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .metadata-row {
+    width: 100%;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  /* 移动端：分类和标签选择器各占一半空间 */
+  .metadata-row > * {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .action-buttons {
+    width: 100%;
+    flex-direction: row;
     gap: 0.5rem;
   }
 
@@ -774,8 +1060,9 @@ const formatDateTime = (timestamp: number): string => {
 
   /* 移动端：AI 工具栏容器 */
   .ai-toolbar-container {
-    width: 100%;
-    align-items: center;
+    flex: 1;
+    width: auto;
+    align-items: stretch;
   }
 
   .btn-ai-trigger {
@@ -861,6 +1148,14 @@ const formatDateTime = (timestamp: number): string => {
     gap: 0.5rem;
   }
 
+  .metadata-row {
+    gap: 0.5rem;
+  }
+
+  .action-buttons {
+    gap: 0.5rem;
+  }
+
   .btn-mode-toggle,
   .btn-ai-trigger {
     padding: 0.625rem 0.875rem;
@@ -903,7 +1198,7 @@ const formatDateTime = (timestamp: number): string => {
 
   .btn-mode-toggle,
   .btn-ai-trigger {
-    padding: 0.625rem 1.125rem;
+    padding: 0.625rem 1rem;
   }
 }
 
@@ -932,7 +1227,7 @@ const formatDateTime = (timestamp: number): string => {
 
   .btn-mode-toggle,
   .btn-ai-trigger {
-    padding: 0.75rem 1.375rem;
+    padding: 0.75rem 1.125rem;
     font-size: 1rem;
   }
 }
@@ -962,7 +1257,7 @@ const formatDateTime = (timestamp: number): string => {
 
   .btn-mode-toggle,
   .btn-ai-trigger {
-    padding: 0.875rem 1.5rem;
+    padding: 0.875rem 1.25rem;
     font-size: 1.0625rem;
   }
 

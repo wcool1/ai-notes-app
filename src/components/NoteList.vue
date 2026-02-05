@@ -1,18 +1,21 @@
 <script setup lang="ts">
 /**
  * NoteList 组件
- * 显示笔记列表，支持创建、选择和删除笔记
+ * 显示笔记列表，支持创建、选择和删除笔记，以及分类筛选
  * 
  * 功能：
  * - 显示所有笔记的列表
  * - 创建新笔记按钮
  * - 选择笔记（高亮显示当前选中的笔记）
  * - 删除笔记按钮
+ * - 分类筛选
  * 
  * 验证需求：1.1, 1.2, 1.4, 1.5, 9.1, 9.2, 15.2, 15.6
  */
 
-import type { Note } from '../types/note';
+import type { Note, TagConfig, TagFilterMode } from '../types/note';
+import FilterPanel from './FilterPanel.vue';
+import TagBadge from './TagBadge.vue';
 
 /**
  * Props 接口
@@ -22,6 +25,24 @@ interface Props {
   notes: Note[];
   /** 当前选中的笔记 ID（可选） */
   selectedNoteId?: string;
+  /** 所有分类列表 */
+  categories?: string[];
+  /** 当前选中的分类 */
+  selectedCategory?: string | null;
+  /** 每个分类的笔记数量 */
+  categoryCount?: Record<string, number>;
+  /** 未分类笔记数量 */
+  uncategorizedCount?: number;
+  /** 所有笔记的总数（未筛选） */
+  totalCount?: number;
+  /** 所有标签配置 */
+  tags?: TagConfig[];
+  /** 当前选中的标签 */
+  selectedTags?: string[];
+  /** 标签筛选模式 */
+  tagFilterMode?: TagFilterMode;
+  /** 每个标签的笔记数量 */
+  tagCount?: Record<string, number>;
 }
 
 /**
@@ -34,10 +55,34 @@ interface Emits {
   (e: 'note-create'): void;
   /** 删除笔记事件 */
   (e: 'note-delete', noteId: string): void;
+  /** 选择分类事件 */
+  (e: 'category-select', category: string | null): void;
+  /** 添加分类事件 */
+  (e: 'category-add'): void;
+  /** 删除分类事件 */
+  (e: 'category-delete', category: string): void;
+  /** 切换标签选择事件 */
+  (e: 'tag-toggle', tag: string): void;
+  /** 切换标签筛选模式事件 */
+  (e: 'tag-mode-toggle'): void;
+  /** 添加标签事件 */
+  (e: 'tag-add'): void;
+  /** 删除标签事件 */
+  (e: 'tag-delete', tag: string): void;
 }
 
 // 定义 props 和 emits
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), {
+  categories: () => [],
+  selectedCategory: null,
+  categoryCount: () => ({}),
+  uncategorizedCount: 0,
+  totalCount: 0,
+  tags: () => [],
+  selectedTags: () => [],
+  tagFilterMode: 'OR',
+  tagCount: () => ({})
+});
 const emit = defineEmits<Emits>();
 
 /**
@@ -112,6 +157,14 @@ const formatDate = (timestamp: number): string => {
 };
 
 /**
+ * 获取标签颜色
+ */
+const getTagColor = (tagName: string): string => {
+  const tag = props.tags.find(t => t.name === tagName);
+  return tag?.color || '#4CAF50';
+};
+
+/**
  * 获取笔记预览文本
  * @param note 笔记对象
  * @returns 预览文本
@@ -148,6 +201,26 @@ const getNotePreview = (note: Note): string => {
       </button>
     </div>
 
+    <!-- 筛选面板 -->
+    <FilterPanel
+      :categories="categories"
+      :selected-category="selectedCategory"
+      :category-count="categoryCount"
+      :uncategorized-count="uncategorizedCount"
+      :total-count="totalCount"
+      :tags="tags"
+      :selected-tags="selectedTags"
+      :tag-filter-mode="tagFilterMode"
+      :tag-count="tagCount"
+      @category-select="emit('category-select', $event)"
+      @category-add="emit('category-add')"
+      @category-delete="emit('category-delete', $event)"
+      @tag-toggle="emit('tag-toggle', $event)"
+      @tag-mode-toggle="emit('tag-mode-toggle')"
+      @tag-add="emit('tag-add')"
+      @tag-delete="emit('tag-delete', $event)"
+    />
+
     <!-- 笔记列表 -->
     <div class="note-list-content">
       <!-- 空状态 -->
@@ -170,6 +243,30 @@ const getNotePreview = (note: Note): string => {
         <!-- 笔记内容 -->
         <div class="note-item-content">
           <h3 class="note-item-title">{{ getNotePreview(note) }}</h3>
+          
+          <!-- 分类和标签显示 -->
+          <div class="note-metadata">
+            <!-- 分类显示 -->
+            <div v-if="note.category" class="note-category">
+              <span class="category-icon">🏷️</span>
+              <span class="category-text">{{ note.category }}</span>
+            </div>
+            
+            <!-- 标签显示 -->
+            <div v-if="note.tags && note.tags.length > 0" class="note-tags">
+              <TagBadge
+                v-for="tag in note.tags.slice(0, 3)"
+                :key="tag"
+                :tag="tag"
+                :color="getTagColor(tag)"
+                size="small"
+              />
+              <span v-if="note.tags.length > 3" class="more-tags">
+                +{{ note.tags.length - 3 }}
+              </span>
+            </div>
+          </div>
+          
           <p class="note-item-date">{{ formatDate(note.updatedAt) }}</p>
         </div>
 
@@ -322,6 +419,50 @@ const getNotePreview = (note: Note): string => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.note-metadata {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.375rem 0;
+  flex-wrap: wrap;
+}
+
+.note-category {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  background-color: #f5f5f5;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  font-size: 0.6875rem;
+  color: #666666;
+}
+
+.category-icon {
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.category-text {
+  font-weight: 500;
+  line-height: 1;
+}
+
+.note-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.more-tags {
+  font-size: 0.6875rem;
+  color: #999999;
+  padding: 0.125rem 0.375rem;
+  align-self: center;
 }
 
 .note-item-date {

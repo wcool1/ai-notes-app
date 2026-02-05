@@ -44,9 +44,9 @@ const emit = defineEmits<Emits>();
 const CONFIG_STORAGE_KEY = 'ai-notes-app:config';
 
 // 表单状态
-const selectedProvider = ref<LLMProvider>('openai');
+const selectedProvider = ref<LLMProvider>('deepseek');
 const apiKey = ref('');
-const modelName = ref('gpt-3.5-turbo');
+const modelName = ref('deepseek-chat');
 const customApiUrl = ref('');
 const showApiKey = ref(false);
 const validationError = ref('');
@@ -190,9 +190,9 @@ function initializeForm() {
   }
 
   // 设置表单值
-  selectedProvider.value = config.llmProvider || 'openai';
+  selectedProvider.value = config.llmProvider || 'deepseek';
   apiKey.value = config.llmApiKey || '';
-  modelName.value = config.llmModel || (currentProvider.value?.defaultModel || 'gpt-3.5-turbo');
+  modelName.value = config.llmModel || (currentProvider.value?.defaultModel || 'deepseek-chat');
   customApiUrl.value = config.customApiUrl || '';
   
   // 重置验证错误

@@ -25,10 +25,11 @@ import { AIService } from './services/AIService';
 import { RemoteStorageAdapter } from './services/RemoteStorageAdapter';
 import { RealtimeService } from './services/RealtimeService';
 import { ToastService } from './services/ToastService';
-import type { Note } from './types/note';
+import type { Note, TagConfig, TagFilterMode } from './types/note';
 import type { AIStreamChunk } from './types/note';
 import type { AppConfig } from './types/config';
 import type { NoteChange, CollaborationUser } from './services/RealtimeService';
+import { loadTagsFromStorage, saveTagsToStorage, createTag, validateTagName } from './utils/tagUtils';
 
 // LocalStorage 配置键名
 const CONFIG_STORAGE_KEY = 'ai-notes-app:config';
@@ -54,6 +55,11 @@ const isLoading = ref(true);
 // 分类状态
 const categories = ref<string[]>(loadCategoriesFromStorage());
 const selectedCategory = ref<string | null>(null);
+
+// 标签状态
+const tags = ref<TagConfig[]>(loadTagsFromStorage());
+const selectedTags = ref<string[]>([]);
+const tagFilterMode = ref<TagFilterMode>('OR');
 
 /**
  * 从 LocalStorage 加载分类列表
@@ -315,19 +321,50 @@ function openSettings() {
 }
 
 /**
- * 计算属性：按分类筛选的笔记列表
+ * 计算属性：每个标签的笔记数量
+ */
+const tagCount = computed(() => {
+  const counts: Record<string, number> = {};
+  tags.value.forEach(tag => {
+    counts[tag.name] = notes.value.filter(note => 
+      note.tags?.includes(tag.name)
+    ).length;
+  });
+  return counts;
+});
+
+/**
+ * 计算属性：按分类和标签筛选的笔记列表
  */
 const filteredNotes = computed(() => {
-  if (!selectedCategory.value) {
-    return notes.value;
+  let result = notes.value;
+  
+  // 先按分类筛选
+  if (selectedCategory.value) {
+    // 空字符串表示未分类
+    if (selectedCategory.value === '') {
+      result = result.filter(note => !note.category);
+    } else {
+      result = result.filter(note => note.category === selectedCategory.value);
+    }
   }
   
-  // 空字符串表示未分类
-  if (selectedCategory.value === '') {
-    return notes.value.filter(note => !note.category);
+  // 再按标签筛选
+  if (selectedTags.value.length > 0) {
+    result = result.filter(note => {
+      if (!note.tags || note.tags.length === 0) return false;
+      
+      if (tagFilterMode.value === 'AND') {
+        // AND 模式: 笔记必须包含所有选中的标签
+        return selectedTags.value.every(tag => note.tags!.includes(tag));
+      } else {
+        // OR 模式: 笔记包含任一选中的标签
+        return selectedTags.value.some(tag => note.tags!.includes(tag));
+      }
+    });
   }
   
-  return notes.value.filter(note => note.category === selectedCategory.value);
+  return result;
 });
 
 /**
@@ -663,6 +700,113 @@ function handleAIReject() {
 }
 
 /**
+ * 处理标签切换
+ */
+function handleTagToggle(tag: string) {
+  const index = selectedTags.value.indexOf(tag);
+  if (index > -1) {
+    selectedTags.value.splice(index, 1);
+  } else {
+    selectedTags.value.push(tag);
+  }
+}
+
+/**
+ * 处理标签筛选模式切换
+ */
+function handleTagModeToggle() {
+  tagFilterMode.value = tagFilterMode.value === 'AND' ? 'OR' : 'AND';
+}
+
+/**
+ * 处理添加标签
+ */
+function handleTagAdd() {
+  const tagName = prompt('请输入标签名称:');
+  if (!tagName) return;
+  
+  const validation = validateTagName(tagName);
+  if (!validation.valid) {
+    ToastService.error(validation.error || '标签名称无效');
+    return;
+  }
+  
+  // 检查标签是否已存在
+  if (tags.value.some(t => t.name === tagName)) {
+    ToastService.warning('标签已存在');
+    return;
+  }
+  
+  // 创建新标签
+  const newTag = createTag(tagName);
+  tags.value.push(newTag);
+  saveTagsToStorage(tags.value);
+  ToastService.success(`标签"${tagName}"已添加`);
+}
+
+/**
+ * 处理删除标签
+ */
+function handleTagDelete(tagName: string) {
+  // 从标签列表中删除
+  tags.value = tags.value.filter(t => t.name !== tagName);
+  saveTagsToStorage(tags.value);
+  
+  // 从所有笔记中移除该标签
+  notes.value.forEach(note => {
+    if (note.tags?.includes(tagName)) {
+      note.tags = note.tags.filter(t => t !== tagName);
+      noteService.updateNote(note.id, note);
+    }
+  });
+  
+  // 从选中标签中移除
+  const index = selectedTags.value.indexOf(tagName);
+  if (index > -1) {
+    selectedTags.value.splice(index, 1);
+  }
+  
+  ToastService.success(`标签"${tagName}"已删除`);
+}
+
+/**
+ * 处理笔记标签变更
+ */
+function handleNoteTagsChange(noteId: string, newTags: string[]) {
+  console.log('App - handleNoteTagsChange:', { noteId, newTags });
+  const note = notes.value.find(n => n.id === noteId);
+  if (note) {
+    console.log('App - 找到笔记，更新标签:', note.title);
+    note.tags = newTags;
+    handleNoteUpdate(note);
+  } else {
+    console.error('App - 未找到笔记:', noteId);
+  }
+}
+
+/**
+ * 处理创建新标签（从 TagSelector 组件）
+ */
+function handleTagCreate(tagName: string) {
+  const validation = validateTagName(tagName);
+  if (!validation.valid) {
+    ToastService.error(validation.error || '标签名称无效');
+    return;
+  }
+  
+  // 检查标签是否已存在
+  if (tags.value.some(t => t.name === tagName)) {
+    return; // 标签已存在,不需要创建
+  }
+  
+  // 创建新标签
+  const newTag = createTag(tagName);
+  tags.value.push(newTag);
+  saveTagsToStorage(tags.value);
+  ToastService.success(`标签"${tagName}"已创建`);
+}
+
+/**
  * 处理分类选择
  */
 function handleCategorySelect(category: string | null) {
@@ -784,12 +928,21 @@ onUnmounted(() => {
           :selected-category="selectedCategory"
           :category-count="categoryCount"
           :uncategorized-count="uncategorizedCount"
+          :total-count="notes.length"
+          :tags="tags"
+          :selected-tags="selectedTags"
+          :tag-filter-mode="tagFilterMode"
+          :tag-count="tagCount"
           @note-select="handleNoteSelect"
           @note-create="handleNoteCreate"
           @note-delete="handleNoteDelete"
           @category-select="handleCategorySelect"
           @category-add="handleCategoryAdd"
           @category-delete="handleCategoryDelete"
+          @tag-toggle="handleTagToggle"
+          @tag-mode-toggle="handleTagModeToggle"
+          @tag-add="handleTagAdd"
+          @tag-delete="handleTagDelete"
         />
       </aside>
 
@@ -814,9 +967,12 @@ onUnmounted(() => {
           :note="selectedNote"
           :collaborators="collaborators"
           :categories="categories"
+          :tags="tags"
           @note-update="handleNoteUpdate"
           @ai-trigger="handleAITrigger"
           @cursor-update="handleCursorUpdate"
+          @tags-change="(newTags) => selectedNote && handleNoteTagsChange(selectedNote.id, newTags)"
+          @tag-create="handleTagCreate"
         />
       </main>
     </div>
