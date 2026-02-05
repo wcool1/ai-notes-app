@@ -25,6 +25,8 @@ export class RemoteStorageAdapter implements IStorageService {
   private timeout: number;
   private localAdapter: LocalStorageAdapter;
   private isOnline: boolean = true;
+  private consecutiveFailures: number = 0; // 连续失败次数
+  private readonly MAX_FAILURES = 2; // 最大失败次数，超过后认为离线
 
   constructor(config: RemoteStorageConfig) {
     this.apiUrl = config.apiUrl;
@@ -35,6 +37,7 @@ export class RemoteStorageAdapter implements IStorageService {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         this.isOnline = true;
+        this.consecutiveFailures = 0; // 重置失败计数
         console.log('✅ 网络已连接');
         this.syncToRemote().catch(console.error);
       });
@@ -107,19 +110,32 @@ export class RemoteStorageAdapter implements IStorageService {
   /**
    * 加载所有笔记
    * 验证需求：2.1.3, 2.1.4
+   * 
+   * 改进：合并本地和远程数据，避免丢失离线期间创建的笔记
    */
   async loadNotes(): Promise<Note[]> {
-    // 如果在线，优先从远程加载
+    // 先加载本地笔记
+    const localNotes = await this.localAdapter.loadNotes();
+    
+    // 如果在线，尝试从远程加载并合并
     if (this.isOnline) {
       try {
         const remoteNotes = await this.loadNotesFromRemote();
         
-        // 同步到本地存储
-        for (const note of remoteNotes) {
+        // 合并本地和远程笔记（解决冲突）
+        const mergedNotes = this.resolveConflicts(localNotes, remoteNotes);
+        
+        // 将合并后的结果保存到本地
+        // 清空本地存储，然后保存合并后的笔记
+        await this.localAdapter.clearAll();
+        for (const note of mergedNotes) {
           await this.localAdapter.saveNote(note);
         }
         
-        return remoteNotes;
+        // 同步本地独有的笔记到远程
+        await this.syncLocalOnlyNotesToRemote(localNotes, remoteNotes);
+        
+        return mergedNotes;
       } catch (error) {
         console.error('从远程加载失败，使用本地存储:', error);
         // 降级到本地存储
@@ -127,7 +143,28 @@ export class RemoteStorageAdapter implements IStorageService {
     }
 
     // 网络不可用或远程加载失败，使用本地存储
-    return await this.localAdapter.loadNotes();
+    return localNotes;
+  }
+
+  /**
+   * 同步本地独有的笔记到远程
+   */
+  private async syncLocalOnlyNotesToRemote(localNotes: Note[], remoteNotes: Note[]): Promise<void> {
+    const remoteNoteIds = new Set(remoteNotes.map(n => n.id));
+    const localOnlyNotes = localNotes.filter(n => !remoteNoteIds.has(n.id));
+    
+    if (localOnlyNotes.length > 0) {
+      console.log(`📤 发现 ${localOnlyNotes.length} 个本地独有的笔记，正在同步到远程...`);
+      
+      for (const note of localOnlyNotes) {
+        try {
+          await this.createNoteToRemote(note);
+          console.log(`✅ 同步笔记成功: ${note.title}`);
+        } catch (error) {
+          console.error(`❌ 同步笔记失败: ${note.title}`, error);
+        }
+      }
+    }
   }
 
   /**
@@ -395,6 +432,7 @@ export class RemoteStorageAdapter implements IStorageService {
 
   /**
    * 带超时的 fetch 请求
+   * 自动检测网络状态，连续失败后标记为离线
    */
   private async fetchWithTimeout(
     url: string,
@@ -409,9 +447,29 @@ export class RemoteStorageAdapter implements IStorageService {
         signal: controller.signal
       });
       clearTimeout(timeoutId);
+      
+      // 请求成功，重置失败计数
+      if (response.ok) {
+        this.consecutiveFailures = 0;
+        if (!this.isOnline) {
+          this.isOnline = true;
+          console.log('✅ 网络已恢复');
+        }
+      }
+      
       return response;
     } catch (error) {
       clearTimeout(timeoutId);
+      
+      // 请求失败，增加失败计数
+      this.consecutiveFailures++;
+      
+      // 连续失败超过阈值，标记为离线
+      if (this.consecutiveFailures >= this.MAX_FAILURES && this.isOnline) {
+        this.isOnline = false;
+        console.log(`⚠️ 检测到网络不可用（连续失败 ${this.consecutiveFailures} 次），切换到离线模式`);
+      }
+      
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error('请求超时');
       }

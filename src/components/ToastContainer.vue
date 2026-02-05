@@ -20,6 +20,7 @@ export interface ToastItem {
   message: string;
   duration?: number;
   visible: boolean;
+  onClose?: () => void; // 关闭回调
 }
 
 const toasts = ref<ToastItem[]>([]);
@@ -31,7 +32,8 @@ let nextId = 1;
 function addToast(
   message: string,
   type: 'error' | 'success' | 'warning' | 'info' = 'info',
-  duration = 3000
+  duration = 3000,
+  onClose?: () => void
 ) {
   const id = nextId++;
   const toast: ToastItem = {
@@ -39,7 +41,8 @@ function addToast(
     type,
     message,
     duration,
-    visible: true
+    visible: true,
+    onClose
   };
   
   toasts.value.push(toast);
@@ -61,6 +64,10 @@ function removeToast(id: number) {
  * 处理 Toast 关闭
  */
 function handleToastClose(id: number) {
+  const toast = toasts.value.find(t => t.id === id);
+  if (toast?.onClose) {
+    toast.onClose();
+  }
   removeToast(id);
 }
 

@@ -95,6 +95,8 @@ function saveCategoriesToStorage() {
 const isRealtimeConnected = ref(false);
 const collaborators = ref<CollaborationUser[]>([]);
 const currentUserName = ref(getUserName());
+const userDismissedReconnect = ref(false); // 用户是否关闭了重连提示
+let currentReconnectToastId: number | null = null; // 当前重连提示的 Toast ID
 
 // Toast 容器引用
 const toastContainerRef = ref<InstanceType<typeof ToastContainer> | null>(null);
@@ -177,12 +179,47 @@ function initializeRealtimeService() {
     });
 
     // 监听连接状态变化
-    realtimeService.onConnectionChange((connected) => {
+    realtimeService.onConnectionChange((connected, reconnectInfo) => {
       isRealtimeConnected.value = connected;
+      
       if (connected) {
+        // 连接成功
         ToastService.success('实时协作已连接');
+        userDismissedReconnect.value = false; // 重置关闭状态
+        
+        // 移除之前的重连提示
+        if (currentReconnectToastId !== null) {
+          ToastService.remove(currentReconnectToastId);
+          currentReconnectToastId = null;
+        }
       } else {
-        ToastService.warning('实时协作已断开');
+        // 连接断开
+        // 如果用户已经关闭了提示，就不再显示
+        if (userDismissedReconnect.value) {
+          return;
+        }
+        
+        // 移除之前的重连提示
+        if (currentReconnectToastId !== null) {
+          ToastService.remove(currentReconnectToastId);
+        }
+        
+        if (reconnectInfo) {
+          // 显示重连进度
+          const message = `实时协作已断开，正在重连 ${reconnectInfo.attempt}/${reconnectInfo.max}...`;
+          currentReconnectToastId = ToastService.warning(message, 0, () => {
+            // 用户点击关闭按钮时的回调
+            userDismissedReconnect.value = true;
+            currentReconnectToastId = null;
+          });
+        } else {
+          // 达到最大重连次数或首次断开
+          const message = '实时协作已断开';
+          currentReconnectToastId = ToastService.warning(message, 5000, () => {
+            userDismissedReconnect.value = true;
+            currentReconnectToastId = null;
+          });
+        }
       }
     });
 

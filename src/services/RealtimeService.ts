@@ -47,7 +47,7 @@ export class RealtimeService {
   // 回调函数
   private onChangeCallback: ((change: NoteChange) => void) | null = null;
   private onUsersUpdateCallback: ((users: CollaborationUser[]) => void) | null = null;
-  private onConnectionChangeCallback: ((connected: boolean) => void) | null = null;
+  private onConnectionChangeCallback: ((connected: boolean, reconnectInfo?: { attempt: number, max: number }) => void) | null = null;
 
   constructor(config: RealtimeConfig) {
     this.config = config;
@@ -99,10 +99,6 @@ export class RealtimeService {
       this.ws.onclose = () => {
         console.log('WebSocket 连接关闭');
         this.isConnected = false;
-
-        if (this.onConnectionChangeCallback) {
-          this.onConnectionChangeCallback(false);
-        }
 
         // 尝试重连
         this.attemptReconnect();
@@ -194,7 +190,7 @@ export class RealtimeService {
   /**
    * 设置连接状态变化回调
    */
-  onConnectionChange(callback: (connected: boolean) => void): void {
+  onConnectionChange(callback: (connected: boolean, reconnectInfo?: { attempt: number, max: number }) => void): void {
     this.onConnectionChangeCallback = callback;
   }
 
@@ -258,6 +254,9 @@ export class RealtimeService {
   private attemptReconnect(): void {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       console.error('达到最大重连次数，停止重连');
+      if (this.onConnectionChangeCallback) {
+        this.onConnectionChangeCallback(false);
+      }
       return;
     }
 
@@ -265,6 +264,14 @@ export class RealtimeService {
     const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);
 
     console.log(`${delay}ms 后尝试第 ${this.reconnectAttempts} 次重连...`);
+
+    // 通知重连状态
+    if (this.onConnectionChangeCallback) {
+      this.onConnectionChangeCallback(false, {
+        attempt: this.reconnectAttempts,
+        max: this.maxReconnectAttempts
+      });
+    }
 
     setTimeout(() => {
       this.connect();

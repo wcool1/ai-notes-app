@@ -19,6 +19,8 @@ export interface ToastOptions {
   type?: ToastType;
   /** 显示时长（毫秒），0 表示不自动关闭 */
   duration?: number;
+  /** 关闭回调 */
+  onClose?: () => void;
 }
 
 /**
@@ -43,36 +45,36 @@ class ToastServiceClass {
       return null;
     }
 
-    const { message, type = 'info', duration = 3000 } = options;
-    return this.containerRef.addToast(message, type, duration);
+    const { message, type = 'info', duration = 3000, onClose } = options;
+    return this.containerRef.addToast(message, type, duration, onClose);
   }
 
   /**
    * 显示错误提示
    */
-  error(message: string, duration = 5000): number | null {
-    return this.show({ message, type: 'error', duration });
+  error(message: string, duration = 5000, onClose?: () => void): number | null {
+    return this.show({ message, type: 'error', duration, onClose });
   }
 
   /**
    * 显示成功提示
    */
-  success(message: string, duration = 3000): number | null {
-    return this.show({ message, type: 'success', duration });
+  success(message: string, duration = 3000, onClose?: () => void): number | null {
+    return this.show({ message, type: 'success', duration, onClose });
   }
 
   /**
    * 显示警告提示
    */
-  warning(message: string, duration = 4000): number | null {
-    return this.show({ message, type: 'warning', duration });
+  warning(message: string, duration = 4000, onClose?: () => void): number | null {
+    return this.show({ message, type: 'warning', duration, onClose });
   }
 
   /**
    * 显示信息提示
    */
-  info(message: string, duration = 3000): number | null {
-    return this.show({ message, type: 'info', duration });
+  info(message: string, duration = 3000, onClose?: () => void): number | null {
+    return this.show({ message, type: 'info', duration, onClose });
   }
 
   /**
