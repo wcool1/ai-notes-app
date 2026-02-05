@@ -74,7 +74,7 @@ router.get('/:id', async (req: Request, res: Response) => {
  */
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const { id, title, content, category } = req.body;
+    const { id, title, content, category, tags } = req.body;
     
     // 验证输入
     if (title === undefined || content === undefined) {
@@ -86,8 +86,8 @@ router.post('/', async (req: Request, res: Response) => {
     const pool = getDatabase();
     
     const result = await pool.query(
-      'INSERT INTO notes (id, title, content, category) VALUES ($1, $2, $3, $4) RETURNING id, title, content, category, tags, user_id as "userId", created_at as "createdAt", updated_at as "updatedAt"',
-      [noteId, title, content, category || null]
+      'INSERT INTO notes (id, title, content, category, tags) VALUES ($1, $2, $3, $4, $5) RETURNING id, title, content, category, tags, user_id as "userId", created_at as "createdAt", updated_at as "updatedAt"',
+      [noteId, title, content, category || null, tags || null]
     );
     
     const note = {
@@ -113,7 +113,7 @@ router.put('/:id', async (req: Request, res: Response) => {
     const updates: UpdateNoteDto = req.body;
     
     // 验证至少有一个字段需要更新
-    if (!updates.title && !updates.content && !updates.category && 
+    if (!updates.title && !updates.content && !updates.category && !updates.tags &&
         updates.title !== '' && updates.content !== '' && updates.category !== undefined) {
       return res.status(400).json({ error: '没有需要更新的字段' });
     }
@@ -144,6 +144,11 @@ router.put('/:id', async (req: Request, res: Response) => {
     if (updates.category !== undefined) {
       updateFields.push(`category = $${paramIndex++}`);
       values.push(updates.category || null);
+    }
+    
+    if (updates.tags !== undefined) {
+      updateFields.push(`tags = $${paramIndex++}`);
+      values.push(updates.tags || null);
     }
     
     // 总是更新 updated_at

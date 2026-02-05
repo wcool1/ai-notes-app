@@ -303,7 +303,8 @@ export class RemoteStorageAdapter implements IStorageService {
           body: JSON.stringify({
             title: note.title,
             content: note.content,
-            category: note.category
+            category: note.category,
+            tags: note.tags
           })
         }
       );

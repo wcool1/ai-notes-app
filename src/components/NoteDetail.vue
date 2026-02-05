@@ -609,7 +609,7 @@ onUnmounted(() => {
 .ai-actions-group {
   position: absolute;
   top: 100%;
-  right: 0;
+  right: -4px;
   margin-top: 0.5rem;
   display: flex;
   flex-direction: column;

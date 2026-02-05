@@ -18,14 +18,39 @@ export interface Note {
   /** 更新时间戳 (毫秒) */
   updatedAt: number;
   
+  /** 分类（可选，单选） */
+  category?: string;
+  
+  /** 标签（可选，多选） */
+  tags?: string[];
+  
   /** 同步状态（可选，用于云端同步） */
   syncStatus?: 'synced' | 'pending' | 'conflict';
 }
 
 /**
+ * 标签配置
+ */
+export interface TagConfig {
+  /** 标签名称 */
+  name: string;
+  
+  /** 标签颜色 (hex) */
+  color: string;
+  
+  /** 创建时间戳 */
+  createdAt: number;
+}
+
+/**
+ * 标签筛选模式
+ */
+export type TagFilterMode = 'AND' | 'OR';
+
+/**
  * AI 处理操作类型
  */
-export type AIOperationType = 'polish' | 'expand' | 'summarize';
+export type AIOperationType = 'polish' | 'expand' | 'summarize' | 'custom';
 
 /**
  * AI 处理请求
